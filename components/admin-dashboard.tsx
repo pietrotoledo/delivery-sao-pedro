@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, MessageCircle, PackageCheck, RefreshCw, Search, ShoppingBag, Truck, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, MessageCircle, PackageCheck, Printer, RefreshCw, Search, ShoppingBag, Truck, Undo2 } from "lucide-react";
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { eventLocation } from "@/lib/event-location";
 import { addressWithNeighborhood } from "@/lib/delivery-links";
@@ -25,6 +25,7 @@ type Order = {
   delivery_fee: number | null; total: number | null; status: string;
   paid_at: string | null; payment_mode: string | null; payment_note: string | null; refund_note: string | null; checkout_url: string | null;
   handoff_confirmed_at: string | null; handoff_note: string | null;
+  printed_at?: string | null; print_count?: number;
   delivery_driver_name?: string | null; delivery_route_id?: string | null;
 };
 type Notice = { order_id: string; event: string; state: string; attempts: number; last_error: string | null; accepted_at: string | null; channel: "whatsapp" | "email" };
@@ -123,6 +124,7 @@ export default function AdminDashboard({ view = "orders" }: { view?: "orders" | 
   const pendingQuotes = data?.orders.filter(order => order.status === "awaiting_quote").length ?? 0;
   const pendingPayments = data?.orders.filter(order => !order.paid_at && ["ready_for_payment", "awaiting_payment"].includes(order.status)).length ?? 0;
   const waitingToStart = data?.orders.filter(order => order.status === "paid").length ?? 0;
+  const unprinted = paidOrders.filter(order => !order.printed_at).length;
   const openOrders = data?.orders.filter(order => !closedStatuses.has(order.status)).length ?? 0;
   const activeOrders = data?.orders.filter(order => ["preparing", "ready", "out_for_delivery"].includes(order.status)).length ?? 0;
   const currentDay = data?.settings.currentDay ?? data?.day ?? "";
@@ -321,6 +323,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
         <nav className="admin-modes" aria-label="Forma de ver os pedidos">
           {([["list", "Lista", List], ["kanban", "Kanban", Columns3], ["report", "Relatório do dia", FileBarChart]] as const).map(([value, label, Icon]) => <button key={value} type="button" className={mode === value ? "selected" : ""} aria-pressed={mode === value} onClick={() => chooseMode(value)}><Icon size={16} aria-hidden="true" /> {label}</button>)}
         </nav>
+        <a className={`admin-print-notes${unprinted ? " has-new" : ""}`} href={`/admin/notas${selectedDay ? `?day=${selectedDay}` : ""}`}><Printer size={16} aria-hidden="true" /> Imprimir notas{unprinted ? <b>{unprinted} {unprinted === 1 ? "nova" : "novas"}</b> : null}</a>
         {selectedDay && <button type="button" className="admin-back-today" onClick={() => chooseDay(currentDay)}><Undo2 size={14} aria-hidden="true" /> Voltar para {dayLabel(currentDay, "short")}</button>}
         </div>
         {mode !== "report" && <section id="visao-geral" className="metric-grid" aria-label="Resumo dos pedidos">
@@ -387,7 +390,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
               const busy = busyOrderId === order.id;
               const whatsapp = whatsappHref(order.phone);
               return <article className="admin-order" key={order.id}>
-                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><MessageCircle size={15} aria-hidden="true" /></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {order.phone}{order.email ? ` · ${order.email}` : ""}</small></div><span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></div>
+                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><MessageCircle size={15} aria-hidden="true" /></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {order.phone}{order.email ? ` · ${order.email}` : ""}</small></div><span className="admin-order-pills">{order.paid_at && order.status !== "refunded" && <span className={`print-pill${order.printed_at ? " is-printed" : ""}`} title={order.printed_at ? `Impressa ${order.print_count ?? 1}× · última às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Nota ainda não impressa"}><Printer size={12} aria-hidden="true" /> {order.printed_at ? `Impressa ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Sem nota"}</span>}<span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></span></div>
                 <span className={`admin-order-method ${order.method === "pickup" ? "is-pickup" : "is-delivery"}`}>{order.method === "pickup" ? <ShoppingBag size={14} aria-hidden="true" /> : <Truck size={14} aria-hidden="true" />}{order.method === "pickup" ? "Retirada" : "Delivery"}</span>
                 <p className="admin-order-items">{products.flatMap(item => orderItemLabels({ ...item, name: item.name || names[item.id] || item.id })).join(" · ")}</p>
                 <div className="admin-order-facts"><span>{order.method === "delivery" ? `Entrega · ${addressWithNeighborhood(order.address, order.neighborhood)}${order.delivery_fee === null && order.total !== null ? " · taxa a combinar no WhatsApp" : ""}` : `Retirada no ${eventLocation.name}`}</span><strong>{order.total === null ? "Total a definir" : money(order.total)}</strong></div>
@@ -409,7 +412,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
                   {order.payment_mode === "manual" && order.payment_note && <small>Pagamento manual: {order.payment_note}</small>}
                   <a className="mini-button secondary" href={`/pedido/${order.id}`} target="_blank" rel="noreferrer">Ver pedido</a>
                   <a className="mini-button secondary" href={`/api/admin/orders/${order.id}/team-link`} target="_blank" rel="noreferrer">{order.method === "delivery" ? "Tela do entregador" : "Tela da retirada"}</a>
-                  <a className="mini-button secondary" href={`/api/admin/orders/${order.id}/team-link?print=1`} target="_blank" rel="noreferrer">Imprimir nota</a>
+                  <a className={`mini-button secondary${order.printed_at ? " is-printed" : ""}`} href={`/api/admin/orders/${order.id}/team-link?print=1`} target="_blank" rel="noreferrer" onClick={event => { if (order.printed_at && !window.confirm(`A nota do pedido #${order.id.slice(0, 8).toUpperCase()} já foi impressa às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}. Imprimir de novo?`)) event.preventDefault(); else window.setTimeout(() => void load(true), 1500); }}>{order.printed_at ? "Reimprimir nota" : "Imprimir nota"}</a>
                   <button className="mini-button danger" type="button" onClick={() => deleteOrder(order)}>Apagar pedido</button>
                 </div>
               </article>;

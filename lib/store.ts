@@ -87,6 +87,9 @@ export async function ensureSchema() {
         ["handoff_locked_until", "text"],
         ["handoff_note", "text"],
         ["event_day", `text NOT NULL DEFAULT '${defaultEventDay}'`],
+        // Nota impressa: quando saiu pela última vez e quantas vezes, para a equipe não imprimir duas vezes.
+        ["printed_at", "text"],
+        ["print_count", "integer NOT NULL DEFAULT 0"],
       ]) {
         if (!columns.results?.some(column => column.name === name)) {
           await database.prepare(`ALTER TABLE orders ADD COLUMN ${name} ${definition}`).run();

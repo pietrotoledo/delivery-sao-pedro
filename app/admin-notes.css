@@ -1,0 +1,51 @@
+/* Notas dos pedidos: tela de impressão em lote. Na tela, uma barra de ações e a prévia; no papel, só as notas. */
+.notes-page { min-height: 100vh; padding: 28px clamp(16px, 4vw, 48px) 80px; background: #f1f5fc; color: var(--brand-deep, #0c2557); }
+.notes-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; margin: -28px calc(-1 * clamp(16px, 4vw, 48px)) 18px; padding: 18px clamp(16px, 4vw, 48px); background: rgba(241, 245, 252, .94); backdrop-filter: blur(8px); border-bottom: 1px solid #dfe7f3; }
+.notes-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; color: var(--brand-blue, #173f92); }
+.notes-title { margin-right: auto; }
+.notes-title h1 { margin: 0; font-family: "Barlow Condensed", Arial, sans-serif; font-size: 32px; line-height: 1; text-transform: uppercase; }
+.notes-title p { margin: 4px 0 0; font-size: 13px; color: #61728e; }
+.notes-title b { color: var(--brand-blue, #173f92); }
+.notes-print { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 12px 20px; border: 0; border-radius: 12px; background: #ffdb39; color: #0c2557; font-size: 15px; font-weight: 900; box-shadow: 0 8px 18px rgba(160, 120, 10, .2); cursor: pointer; }
+.notes-print:disabled { background: #e3e9f3; color: #8a97b0; box-shadow: none; cursor: default; }
+.notes-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 18px; }
+.notes-group { display: inline-flex; padding: 3px; border-radius: 10px; background: #e3eaf6; }
+.notes-group button { min-height: 34px; padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: #435477; font-size: 13px; font-weight: 800; cursor: pointer; }
+.notes-group button.selected { background: #fff; color: var(--brand-blue, #173f92); box-shadow: 0 1px 4px rgba(13, 46, 110, .12); }
+.notes-check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: #435477; }
+.notes-refresh { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; color: #8a97b0; }
+.notes-error, .notes-done, .notes-empty { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; }
+.notes-error { background: #fdecee; color: #9a3040; }
+.notes-done { display: flex; align-items: center; gap: 8px; background: #e3f5ea; color: #1b6a3c; }
+.notes-empty { background: #fff; color: #61728e; text-align: center; padding: 40px 16px; }
+
+/* Prévia: as notas no tamanho de uma bobina de 80 mm, lado a lado */
+.notes-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+.note { padding: 16px 16px 14px; border: 1px dashed #b9c6dc; border-radius: 6px; background: #fff; color: #000; font-size: 14px; line-height: 1.35; }
+.note.is-printed { border-color: #e1ad00; }
+.note-flag { margin: -4px 0 10px; padding: 5px 8px; border-radius: 4px; background: #fff3ce; color: #74520b; font-size: 12px; font-weight: 700; }
+.note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.note-number { font-family: "Barlow Condensed", Arial, sans-serif; font-size: 34px; font-weight: 800; line-height: 1; }
+.note-method { padding: 4px 9px; border: 2px solid #000; border-radius: 4px; font-size: 13px; font-weight: 900; letter-spacing: .06em; }
+.note-method.is-delivery { background: #000; color: #fff; }
+.note h2 { margin: 10px 0 2px; font-size: 20px; line-height: 1.15; }
+.note-meta { margin: 0; font-size: 12px; color: #333; }
+.note-address { margin: 8px 0 0; padding: 6px 8px; border-left: 3px solid #000; background: #f4f4f4; font-size: 13px; }
+.note-items { margin: 10px 0 0; padding: 10px 0 0 18px; border-top: 1px dashed #999; }
+.note-items li { margin-bottom: 4px; font-weight: 700; }
+.note-obs { margin: 8px 0 0; padding: 6px 8px; border: 2px solid #000; border-radius: 4px; font-size: 13px; }
+.note-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #999; font-size: 13px; }
+
+@media print {
+  @page { margin: 6mm; }
+  body { background: #fff !important; }
+  .notes-page { padding: 0; background: #fff; }
+  .notes-bar, .notes-options, .notes-error, .notes-done, .notes-empty, .privacy-notice, .legal-links { display: none !important; }
+  .notes-list { display: block; }
+  .note { max-width: 80mm; margin: 0 auto 6mm; border: 0; border-bottom: 1px dashed #000; border-radius: 0; padding: 0 0 6mm; break-inside: avoid; }
+  .one-per-page .note { margin-bottom: 0; border-bottom: 0; break-after: page; }
+  .one-per-page .note:last-child { break-after: auto; }
+  .note-flag { background: none; border: 1px solid #000; color: #000; }
+  .note-address { background: none; }
+}
+@media (max-width: 700px) { .notes-print { width: 100%; justify-content: center; } .notes-refresh { margin-left: 0; } }

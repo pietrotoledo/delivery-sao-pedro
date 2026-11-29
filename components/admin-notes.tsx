@@ -1,0 +1,133 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, CheckCircle2, Printer, RefreshCw } from "lucide-react";
+import { orderItemLabels } from "@/lib/order-item-labels";
+import { requestJson } from "@/lib/client-request";
+import { dayLabel } from "./admin-report";
+
+type Order = {
+  id: string; name: string; method: string; neighborhood: string | null; address: string | null; notes: string | null;
+  items_json: string; burger_count: number; total: number | null; status: string; paid_at: string | null;
+  printed_at?: string | null; print_count?: number; delivery_driver_name?: string | null;
+};
+type Data = { orders: Order[]; day?: string; settings: { currentDay?: string } };
+type Which = "new" | "all";
+type Method = "all" | "delivery" | "pickup";
+type Sort = "paid" | "neighborhood";
+
+const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const time = (value: string) => new Date(value).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+const code = (id: string) => id.slice(0, 8).toUpperCase();
+const items = (order: Order) => (JSON.parse(order.items_json) as (Parameters<typeof orderItemLabels>[0] & { id: string })[]).flatMap(item => orderItemLabels({ ...item, name: item.name || item.id }));
+
+/** Notas da cozinha e da entrega em lote: imprime todas de uma vez e marca quais já saíram. */
+export default function AdminNotes() {
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState("");
+  const [which, setWhich] = useState<Which>("new");
+  const [method, setMethod] = useState<Method>("all");
+  const [sort, setSort] = useState<Sort>("paid");
+  const [onePerPage, setOnePerPage] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [lastBatch, setLastBatch] = useState<{ count: number; at: string } | null>(null);
+
+  const load = useCallback(async () => {
+    const day = new URLSearchParams(window.location.search).get("day");
+    const { response, result } = await requestJson<Data & { error?: string }>(`/api/admin${day ? `?day=${encodeURIComponent(day)}` : ""}`, { cache: "no-store" });
+    if (response.status === 403) throw new Error("Entre no painel com a senha da equipe e volte para esta página.");
+    if (!response.ok || !Array.isArray(result.orders)) throw new Error(result.error || "Não foi possível carregar os pedidos.");
+    setData(result);
+    setError("");
+  }, []);
+
+  useEffect(() => {
+    const run = () => { load().catch(failure => setError(failure instanceof Error ? failure.message : "Falha ao carregar.")); };
+    run();
+    // Pedidos novos chegam durante a noite: atualiza a cada 15 s enquanto a aba estiver aberta.
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") run(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  // Só pedidos pagos viram nota. O número de cada nota segue a ordem do pagamento, igual à fila da cozinha.
+  const paid = useMemo(() => (data?.orders ?? [])
+    .filter(order => order.paid_at && order.status !== "refunded")
+    .sort((a, b) => (a.paid_at || "").localeCompare(b.paid_at || "")), [data]);
+  const number = useMemo(() => new Map(paid.map((order, index) => [order.id, index + 1])), [paid]);
+  const fresh = paid.filter(order => !order.printed_at);
+  const selected = paid
+    .filter(order => which === "all" || !order.printed_at)
+    .filter(order => method === "all" || order.method === method)
+    .sort((a, b) => sort === "neighborhood"
+      ? (a.method === "pickup" ? "zzz" : a.neighborhood || "").localeCompare(b.method === "pickup" ? "zzz" : b.neighborhood || "", "pt-BR") || number.get(a.id)! - number.get(b.id)!
+      : number.get(a.id)! - number.get(b.id)!);
+  const reprints = selected.filter(order => order.printed_at).length;
+  const day = data?.day ?? data?.settings.currentDay ?? "";
+
+  async function print() {
+    if (!selected.length || busy) return;
+    if (reprints && !window.confirm(`${reprints} ${reprints === 1 ? "nota já foi impressa" : "notas já foram impressas"} antes. Elas saem marcadas como 2ª via. Imprimir mesmo assim?`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { response, result } = await requestJson<{ printedAt?: string; error?: string }>("/api/admin/print-notes", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: selected.map(order => order.id) }),
+      });
+      if (!response.ok || !result.printedAt) throw new Error(result.error || "Não foi possível marcar as notas.");
+      setLastBatch({ count: selected.length, at: result.printedAt });
+      // A impressão usa o que está na tela agora; a marcação nova aparece depois que a janela fecha.
+      window.print();
+      await load();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Não foi possível imprimir."); }
+    finally { setBusy(false); }
+  }
+
+  const choice = <T extends string>(value: T, current: T, set: (value: T) => void, text: string) =>
+    <button type="button" className={value === current ? "selected" : ""} aria-pressed={value === current} onClick={() => set(value)}>{text}</button>;
+
+  return <div className={`notes-page${onePerPage ? " one-per-page" : ""}`}>
+    <header className="notes-bar">
+      <Link href="/admin" className="notes-back"><ArrowLeft size={16} aria-hidden="true" /> Painel</Link>
+      <div className="notes-title">
+        <h1>Notas dos pedidos</h1>
+        <p>{day ? dayLabel(day) : "Carregando..."} · {paid.length} pagos · <b>{fresh.length} {fresh.length === 1 ? "nova" : "novas"}</b> para imprimir</p>
+      </div>
+      <button type="button" className="notes-print" disabled={!selected.length || busy} onClick={print}>
+        <Printer size={18} aria-hidden="true" /> {busy ? "Preparando..." : selected.length ? `Imprimir ${selected.length} ${selected.length === 1 ? "nota" : "notas"}` : "Nada para imprimir"}
+      </button>
+    </header>
+
+    <section className="notes-options" aria-label="O que imprimir">
+      <div className="notes-group" role="group" aria-label="Quais notas">{choice<Which>("new", which, setWhich, `Só novas (${fresh.length})`)}{choice<Which>("all", which, setWhich, `Todas (${paid.length})`)}</div>
+      <div className="notes-group" role="group" aria-label="Tipo de pedido">{choice<Method>("all", method, setMethod, "Tudo")}{choice<Method>("delivery", method, setMethod, "Entrega")}{choice<Method>("pickup", method, setMethod, "Retirada")}</div>
+      <div className="notes-group" role="group" aria-label="Ordem">{choice<Sort>("paid", sort, setSort, "Ordem do pagamento")}{choice<Sort>("neighborhood", sort, setSort, "Por bairro")}</div>
+      <label className="notes-check"><input type="checkbox" checked={onePerPage} onChange={event => setOnePerPage(event.target.checked)} /> Uma nota por folha (impressora térmica)</label>
+      <span className="notes-refresh"><RefreshCw size={13} aria-hidden="true" /> Atualiza sozinho</span>
+    </section>
+
+    {error && <p className="notes-error" role="alert">{error}</p>}
+    {lastBatch && <p className="notes-done" role="status"><CheckCircle2 size={16} aria-hidden="true" /> {lastBatch.count} {lastBatch.count === 1 ? "nota enviada" : "notas enviadas"} para a impressora às {time(lastBatch.at)}. Elas agora aparecem como impressas para toda a equipe.</p>}
+    {data && !selected.length && <p className="notes-empty">{which === "new" && paid.length ? "Todas as notas pagas já foram impressas. Os pedidos novos aparecem aqui sozinhos." : "Nenhum pedido pago nesse filtro ainda."}</p>}
+
+    <div className="notes-list">
+      {selected.map(order => {
+        const delivery = order.method === "delivery";
+        return <article key={order.id} className={`note${order.printed_at ? " is-printed" : ""}`}>
+          {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""} · <b>2ª via</b></p>}
+          <div className="note-head">
+            <span className="note-number">Nº {number.get(order.id)}</span>
+            <span className={`note-method${delivery ? " is-delivery" : ""}`}>{delivery ? "ENTREGA" : "RETIRADA"}</span>
+          </div>
+          <h2>{order.name}</h2>
+          <p className="note-meta">#{code(order.id)} · pago às {time(order.paid_at!)}</p>
+          {delivery && <p className="note-address"><b>{order.neighborhood || "Bairro não informado"}</b>{order.address ? ` · ${order.address}` : ""}</p>}
+          {order.delivery_driver_name && <p className="note-meta">Entregador: {order.delivery_driver_name}</p>}
+          <ul className="note-items">{items(order).map((line, index) => <li key={index}>{line}</li>)}</ul>
+          {order.notes && <p className="note-obs"><b>Obs.:</b> {order.notes}</p>}
+          <div className="note-foot"><span>{order.burger_count} {order.burger_count === 1 ? "hambúrguer" : "hambúrgueres"}</span><strong>{order.total === null ? "—" : money(order.total)} · PAGO</strong></div>
+        </article>;
+      })}
+    </div>
+  </div>;
+}
