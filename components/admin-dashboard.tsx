@@ -254,10 +254,8 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
   }
 
   function confirmManualHandoff(order: Order) {
-    const note = window.prompt(`Por que o pedido #${order.id.slice(0, 8).toUpperCase()} será concluído sem o código do cliente?`);
-    if (!note?.trim()) return;
-    if (!window.confirm("Confirma que o cliente recebeu o pedido? Esta ação finaliza a entrega ou retirada.")) return;
-    void orderAction(order.id, { action: "manual_handoff", note: note.trim() });
+    if (!window.confirm(`Concluir o pedido #${order.id.slice(0, 8).toUpperCase()} de ${order.name}? Confirme só se o cliente já recebeu.`)) return;
+    void orderAction(order.id, { action: "manual_handoff" });
   }
 
   async function login(event: React.FormEvent) {

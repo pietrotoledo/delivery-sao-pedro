@@ -191,7 +191,7 @@ for (const method of ['pickup', 'delivery']) {
       assert.equal((await h.patch({ action: 'status', status })).status, 200);
       assert.equal(h.statusOf('manual'), status);
     }
-    assert.equal((await h.patch({ action: 'manual_handoff', note: 'Cliente recebeu' })).status, 200);
+    assert.equal((await h.patch({ action: 'manual_handoff' })).status, 200, 'concluir pelo painel não exige motivo');
     assert.equal(h.statusOf('manual'), 'completed');
     assert.equal((await h.patch({ action: 'status', status: 'paid' })).status, 400);
     assert.equal(h.stockOf('classic'), 3, 'avançar etapas não desconta novamente');

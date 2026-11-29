@@ -33,9 +33,10 @@ export async function PATCH(request: Request, context: {params:Promise<{id:strin
   } else if (body.action === "manual_handoff") {
     const note = String(body.note ?? "").trim().slice(0, 300);
     const expected = order.method === "delivery" ? "out_for_delivery" : "ready";
-    if (!order.paid_at || order.status !== expected || !note) return json({error:"Informe o motivo para concluir um pedido pago e pronto para entrega ou retirada."},400);
+    // O motivo é opcional: a equipe conclui pelo painel quando o cliente já confirmou o recebimento.
+    if (!order.paid_at || order.status !== expected) return json({error:"Só dá para concluir um pedido pago e pronto para entrega ou retirada."},400);
     const result = await db().prepare("UPDATE orders SET status='completed',handoff_confirmed_at=?,handoff_note=?,updated_at=? WHERE id=? AND status=? AND paid_at IS NOT NULL")
-      .bind(now,`Confirmação manual: ${note}`,now,id,expected).run();
+      .bind(now,note ? `Confirmação manual: ${note}` : "Confirmação manual pelo painel",now,id,expected).run();
     if (!result.meta.changes) return json({error:"Este pedido já foi atualizado. Recarregue o painel."},409);
     scheduleOrderNotifications(id, "completed", new URL(request.url).origin);
   } else if (body.action === "demo_paid") {
