@@ -15,7 +15,9 @@
 .notes-refresh { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; color: #8a97b0; }
 .notes-error, .notes-done, .notes-empty { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; }
 .notes-error { background: #fdecee; color: #9a3040; }
-.notes-done { display: flex; align-items: center; gap: 8px; background: #e3f5ea; color: #1b6a3c; }
+.notes-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #e3f5ea; color: #1b6a3c; }
+.notes-done span { flex: 1; }
+.notes-done button { min-height: 34px; padding: 6px 14px; border: 1px solid #1b6a3c; border-radius: 8px; background: #fff; color: #1b6a3c; font-weight: 800; cursor: pointer; }
 .notes-empty { background: #fff; color: #61728e; text-align: center; padding: 40px 16px; }
 
 /* Prévia: as notas no tamanho de uma bobina de 80 mm, lado a lado */
@@ -46,7 +48,8 @@
   .notes-page { padding: 0; background: #fff; }
   .notes-bar, .notes-options, .notes-error, .notes-done, .notes-empty, .privacy-notice, .legal-links { display: none !important; }
   .note { border-radius: 0; break-inside: avoid; }
-  .note-flag { background: none; border: 1px solid #000; color: #000; }
+  /* O aviso de já impressa serve só para a tela: no papel a nota sai limpa. */
+  .note-flag { display: none !important; }
   .note-address { background: none; }
 
   /* A4: três notas por linha com linha tracejada para recortar. Cabem de 6 a 12 por folha, conforme o tamanho do pedido. */

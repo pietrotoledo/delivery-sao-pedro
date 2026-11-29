@@ -39,7 +39,7 @@ export default function AdminNotes() {
   }, []);
   const setPaper = (value: Paper) => { setPaperState(value); try { localStorage.setItem("notes-paper", value); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
-  const [lastBatch, setLastBatch] = useState<{ count: number; at: string } | null>(null);
+  const [lastBatch, setLastBatch] = useState<{ ids: string[]; at: string } | null>(null);
 
   const load = useCallback(async () => {
     const day = new URLSearchParams(window.location.search).get("day");
@@ -75,7 +75,7 @@ export default function AdminNotes() {
 
   async function print() {
     if (!selected.length || busy) return;
-    if (reprints && !window.confirm(`${reprints} ${reprints === 1 ? "nota já foi impressa" : "notas já foram impressas"} antes. Elas saem marcadas como 2ª via. Imprimir mesmo assim?`)) return;
+    if (reprints && !window.confirm(`${reprints} ${reprints === 1 ? "nota já foi impressa" : "notas já foram impressas"} antes. Imprimir de novo mesmo assim?`)) return;
     setBusy(true);
     setError("");
     try {
@@ -83,11 +83,26 @@ export default function AdminNotes() {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: selected.map(order => order.id) }),
       });
       if (!response.ok || !result.printedAt) throw new Error(result.error || "Não foi possível marcar as notas.");
-      setLastBatch({ count: selected.length, at: result.printedAt });
+      setLastBatch({ ids: selected.map(order => order.id), at: result.printedAt });
       // A impressão usa o que está na tela agora; a marcação nova aparece depois que a janela fecha.
       window.print();
       await load();
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Não foi possível imprimir."); }
+    finally { setBusy(false); }
+  }
+
+  async function undo() {
+    if (!lastBatch || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { response, result } = await requestJson<{ error?: string }>("/api/admin/print-notes", {
+        method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: lastBatch.ids }),
+      });
+      if (!response.ok) throw new Error(result.error || "Não foi possível desfazer.");
+      setLastBatch(null);
+      await load();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Não foi possível desfazer."); }
     finally { setBusy(false); }
   }
 
@@ -115,14 +130,14 @@ export default function AdminNotes() {
     </section>
 
     {error && <p className="notes-error" role="alert">{error}</p>}
-    {lastBatch && <p className="notes-done" role="status"><CheckCircle2 size={16} aria-hidden="true" /> {lastBatch.count} {lastBatch.count === 1 ? "nota enviada" : "notas enviadas"} para a impressora às {time(lastBatch.at)}. Elas agora aparecem como impressas para toda a equipe.</p>}
+    {lastBatch && <p className="notes-done" role="status"><CheckCircle2 size={16} aria-hidden="true" /> <span>{lastBatch.ids.length} {lastBatch.ids.length === 1 ? "nota marcada" : "notas marcadas"} como impressa{lastBatch.ids.length === 1 ? "" : "s"} às {time(lastBatch.at)}. Era só um teste ou a impressão não saiu?</span><button type="button" disabled={busy} onClick={undo}>Desfazer</button></p>}
     {data && !selected.length && <p className="notes-empty">{which === "new" && paid.length ? "Todas as notas pagas já foram impressas. Os pedidos novos aparecem aqui sozinhos." : "Nenhum pedido pago nesse filtro ainda."}</p>}
 
     <div className="notes-list">
       {selected.map(order => {
         const delivery = order.method === "delivery";
         return <article key={order.id} className={`note${order.printed_at ? " is-printed" : ""}`}>
-          {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""} · <b>2ª via</b></p>}
+          {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""}</p>}
           <div className="note-brand"><Image src="/pablo/pablo-acenando.webp" alt="" width={503} height={700} sizes="32px" /><span>BLUECKYARDIGANS</span><small>Noite do Hambúrguer</small></div>
           <div className="note-head">
             <span className="note-number">Nº {number.get(order.id)}</span>
