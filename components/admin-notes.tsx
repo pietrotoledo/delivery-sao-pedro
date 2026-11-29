@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowLeft, CheckCircle2, Printer, RefreshCw } from "lucide-react";
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { requestJson } from "@/lib/client-request";
@@ -16,6 +17,7 @@ type Data = { orders: Order[]; day?: string; settings: { currentDay?: string } }
 type Which = "new" | "all";
 type Method = "all" | "delivery" | "pickup";
 type Sort = "paid" | "neighborhood";
+type Paper = "a4" | "thermal";
 
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const time = (value: string) => new Date(value).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
@@ -29,7 +31,13 @@ export default function AdminNotes() {
   const [which, setWhich] = useState<Which>("new");
   const [method, setMethod] = useState<Method>("all");
   const [sort, setSort] = useState<Sort>("paid");
-  const [onePerPage, setOnePerPage] = useState(true);
+  // Papel padrão é A4 com várias notas por folha; a térmica imprime uma nota por corte. A escolha fica salva neste navegador.
+  const [paper, setPaperState] = useState<Paper>("a4");
+  useEffect(() => {
+    const timer = window.setTimeout(() => { try { if (localStorage.getItem("notes-paper") === "thermal") setPaperState("thermal"); } catch { /* sem armazenamento */ } }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const setPaper = (value: Paper) => { setPaperState(value); try { localStorage.setItem("notes-paper", value); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
   const [lastBatch, setLastBatch] = useState<{ count: number; at: string } | null>(null);
 
@@ -86,7 +94,7 @@ export default function AdminNotes() {
   const choice = <T extends string>(value: T, current: T, set: (value: T) => void, text: string) =>
     <button type="button" className={value === current ? "selected" : ""} aria-pressed={value === current} onClick={() => set(value)}>{text}</button>;
 
-  return <div className={`notes-page${onePerPage ? " one-per-page" : ""}`}>
+  return <div className={`notes-page paper-${paper}`}>
     <header className="notes-bar">
       <Link href="/admin" className="notes-back"><ArrowLeft size={16} aria-hidden="true" /> Painel</Link>
       <div className="notes-title">
@@ -102,7 +110,7 @@ export default function AdminNotes() {
       <div className="notes-group" role="group" aria-label="Quais notas">{choice<Which>("new", which, setWhich, `Só novas (${fresh.length})`)}{choice<Which>("all", which, setWhich, `Todas (${paid.length})`)}</div>
       <div className="notes-group" role="group" aria-label="Tipo de pedido">{choice<Method>("all", method, setMethod, "Tudo")}{choice<Method>("delivery", method, setMethod, "Entrega")}{choice<Method>("pickup", method, setMethod, "Retirada")}</div>
       <div className="notes-group" role="group" aria-label="Ordem">{choice<Sort>("paid", sort, setSort, "Ordem do pagamento")}{choice<Sort>("neighborhood", sort, setSort, "Por bairro")}</div>
-      <label className="notes-check"><input type="checkbox" checked={onePerPage} onChange={event => setOnePerPage(event.target.checked)} /> Uma nota por folha (impressora térmica)</label>
+      <div className="notes-group" role="group" aria-label="Papel">{choice<Paper>("a4", paper, setPaper, "Folha A4 · 3 colunas")}{choice<Paper>("thermal", paper, setPaper, "Térmica · 1 por nota")}</div>
       <span className="notes-refresh"><RefreshCw size={13} aria-hidden="true" /> Atualiza sozinho</span>
     </section>
 
@@ -115,6 +123,7 @@ export default function AdminNotes() {
         const delivery = order.method === "delivery";
         return <article key={order.id} className={`note${order.printed_at ? " is-printed" : ""}`}>
           {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""} · <b>2ª via</b></p>}
+          <div className="note-brand"><Image src="/pablo/pablo-acenando.webp" alt="" width={503} height={700} sizes="32px" /><span>BLUECKYARDIGANS</span><small>Noite do Hambúrguer</small></div>
           <div className="note-head">
             <span className="note-number">Nº {number.get(order.id)}</span>
             <span className={`note-method${delivery ? " is-delivery" : ""}`}>{delivery ? "ENTREGA" : "RETIRADA"}</span>

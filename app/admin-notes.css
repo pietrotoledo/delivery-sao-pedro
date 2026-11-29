@@ -12,7 +12,6 @@
 .notes-group { display: inline-flex; padding: 3px; border-radius: 10px; background: #e3eaf6; }
 .notes-group button { min-height: 34px; padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: #435477; font-size: 13px; font-weight: 800; cursor: pointer; }
 .notes-group button.selected { background: #fff; color: var(--brand-blue, #173f92); box-shadow: 0 1px 4px rgba(13, 46, 110, .12); }
-.notes-check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: #435477; }
 .notes-refresh { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; color: #8a97b0; }
 .notes-error, .notes-done, .notes-empty { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; }
 .notes-error { background: #fdecee; color: #9a3040; }
@@ -24,10 +23,14 @@
 .note { padding: 16px 16px 14px; border: 1px dashed #b9c6dc; border-radius: 6px; background: #fff; color: #000; font-size: 14px; line-height: 1.35; }
 .note.is-printed { border-color: #e1ad00; }
 .note-flag { margin: -4px 0 10px; padding: 5px 8px; border-radius: 4px; background: #fff3ce; color: #74520b; font-size: 12px; font-weight: 700; }
+.note-brand { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; padding-bottom: 6px; border-bottom: 2px solid #000; }
+.note-brand img { width: 26px; height: auto; }
+.note-brand span { font-family: "Barlow Condensed", Arial, sans-serif; font-size: 15px; font-weight: 800; letter-spacing: .04em; }
+.note-brand small { margin-left: auto; font-size: 10px; font-weight: 700; color: #444; }
 .note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .note-number { font-family: "Barlow Condensed", Arial, sans-serif; font-size: 34px; font-weight: 800; line-height: 1; }
 .note-method { padding: 4px 9px; border: 2px solid #000; border-radius: 4px; font-size: 13px; font-weight: 900; letter-spacing: .06em; }
-.note-method.is-delivery { background: #000; color: #fff; }
+.note-method.is-delivery { border-width: 3px; border-style: double; padding: 3px 8px; font-size: 14px; }
 .note h2 { margin: 10px 0 2px; font-size: 20px; line-height: 1.15; }
 .note-meta { margin: 0; font-size: 12px; color: #333; }
 .note-address { margin: 8px 0 0; padding: 6px 8px; border-left: 3px solid #000; background: #f4f4f4; font-size: 13px; }
@@ -39,13 +42,30 @@
 @media print {
   @page { margin: 6mm; }
   body { background: #fff !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .notes-page { padding: 0; background: #fff; }
   .notes-bar, .notes-options, .notes-error, .notes-done, .notes-empty, .privacy-notice, .legal-links { display: none !important; }
-  .notes-list { display: block; }
-  .note { max-width: 80mm; margin: 0 auto 6mm; border: 0; border-bottom: 1px dashed #000; border-radius: 0; padding: 0 0 6mm; break-inside: avoid; }
-  .one-per-page .note { margin-bottom: 0; border-bottom: 0; break-after: page; }
-  .one-per-page .note:last-child { break-after: auto; }
+  .note { border-radius: 0; break-inside: avoid; }
   .note-flag { background: none; border: 1px solid #000; color: #000; }
   .note-address { background: none; }
+
+  /* A4: três notas por linha com linha tracejada para recortar. Cabem de 6 a 12 por folha, conforme o tamanho do pedido. */
+  .paper-a4 .notes-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; align-items: stretch; }
+  .paper-a4 .note { margin: 0; padding: 3.5mm; border: 0; border-right: 1px dashed #000; border-bottom: 1px dashed #000; font-size: 10.5px; }
+  .paper-a4 .note:nth-child(3n) { border-right: 0; }
+  .paper-a4 .note-brand img { width: 20px; }
+  .paper-a4 .note-brand span { font-size: 12px; }
+  .paper-a4 .note-brand small { font-size: 8px; }
+  .paper-a4 .note-number { font-size: 24px; }
+  .paper-a4 .note-method { font-size: 10px; padding: 2px 6px; }
+  .paper-a4 .note h2 { margin-top: 6px; font-size: 14px; }
+  .paper-a4 .note-meta, .paper-a4 .note-address, .paper-a4 .note-obs, .paper-a4 .note-foot, .paper-a4 .note-flag { font-size: 9.5px; }
+  .paper-a4 .note-items { margin-top: 6px; padding-top: 6px; padding-left: 14px; }
+  .paper-a4 .note-items li { margin-bottom: 2px; }
+
+  /* Térmica: bobina de 80 mm, uma nota por corte */
+  .paper-thermal .notes-list { display: block; }
+  .paper-thermal .note { max-width: 80mm; margin: 0 auto; padding: 0 0 4mm; border: 0; break-after: page; }
+  .paper-thermal .note:last-child { break-after: auto; }
 }
 @media (max-width: 700px) { .notes-print { width: 100%; justify-content: center; } .notes-refresh { margin-left: 0; } }
