@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, CheckCircle2, Printer, RefreshCw } from "lucide-react";
@@ -23,6 +24,30 @@ type Paper = "a4" | "thermal";
 type PerSheet = "2" | "4" | "6" | "9";
 // Grade de cada folha A4: colunas × linhas.
 const grid: Record<PerSheet, [number, number]> = { "2": [1, 2], "4": [2, 2], "6": [2, 3], "9": [3, 3] };
+
+type Fit = Record<string, { span: number; zoom: number }>;
+type Slot = { order: Order; row: number; col: number; span: number; zoom: number };
+
+/** Distribui as notas nas folhas A4: cada uma ocupa 1 espaço, ou mais na vertical se for longa.
+ *  Uma nota curta pode voltar para um buraco de uma folha anterior, para não desperdiçar papel. */
+function layoutSheets(orders: Order[], fit: Fit, cols: number, rows: number) {
+  const sheets: { slots: Slot[]; taken: boolean[][] }[] = [];
+  const spot = (taken: boolean[][], span: number) => {
+    for (let row = 0; row + span <= rows; row++) for (let col = 0; col < cols; col++) {
+      if (Array.from({ length: span }, (_, step) => taken[row + step][col]).every(used => !used)) return { row, col };
+    }
+    return null;
+  };
+  for (const order of orders) {
+    const span = Math.min(rows, fit[order.id]?.span ?? 1);
+    let sheet = sheets.find(item => spot(item.taken, span));
+    if (!sheet) { sheet = { slots: [], taken: Array.from({ length: rows }, () => Array<boolean>(cols).fill(false)) }; sheets.push(sheet); }
+    const place = spot(sheet.taken, span)!;
+    for (let step = 0; step < span; step++) sheet.taken[place.row + step][place.col] = true;
+    sheet.slots.push({ order, ...place, span, zoom: fit[order.id]?.zoom ?? 1 });
+  }
+  return sheets.map(sheet => sheet.slots);
+}
 
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const time = (value: string) => new Date(value).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
@@ -55,6 +80,9 @@ export default function AdminNotes() {
   const isDefault = saved.paper === paper && (paper === "thermal" || saved.perSheet === perSheet);
   const makeDefault = () => { const next = { paper, perSheet }; setSaved(next); try { localStorage.setItem("notes-default", JSON.stringify(next)); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [printing, setPrinting] = useState(false);
+  const [fit, setFit] = useState<Fit>({});
   const [links, setLinks] = useState<Record<string, string>>({});
   const [lastBatch, setLastBatch] = useState<{ ids: string[]; at: string } | null>(null);
 
@@ -87,8 +115,8 @@ export default function AdminNotes() {
     .sort((a, b) => sort === "neighborhood"
       ? (a.method === "pickup" ? "zzz" : a.neighborhood || "").localeCompare(b.method === "pickup" ? "zzz" : b.neighborhood || "", "pt-BR") || number.get(a.id)! - number.get(b.id)!
       : number.get(a.id)! - number.get(b.id)!);
-  // Link da equipe de cada pedido pago, para o QR "Confirmar". Busca só os que ainda não tem.
-  const missing = paid.filter(order => !links[order.id]).map(order => order.id).join(",");
+  // Link da equipe de cada entrega paga, para o QR "Confirmar entrega". Retirada não precisa. Busca só os que ainda não tem.
+  const missing = paid.filter(order => order.method === "delivery" && !links[order.id]).map(order => order.id).join(",");
   useEffect(() => {
     if (!missing) return;
     let cancelled = false;
@@ -99,14 +127,36 @@ export default function AdminNotes() {
   }, [missing]);
   const reprints = selected.filter(order => order.printed_at).length;
   // No A4 as notas vão em grupos de uma folha cada, para sair sempre a mesma quantidade por página.
-  const size = paper === "a4" ? Number(perSheet) : selected.length || 1;
-  const sheets = Array.from({ length: Math.ceil(selected.length / size) }, (_, index) => selected.slice(index * size, (index + 1) * size));
   const [cols, rows] = grid[perSheet];
+  const sheets = paper === "a4" ? layoutSheets(selected, fit, cols, rows) : [selected.map(order => ({ order, row: 0, col: 0, span: 1, zoom: 1 }))];
+
+  // Antes de imprimir (pelo botão ou Ctrl+P), mede cada nota no tamanho real do papel.
+  // Nota mais alta que o espaço ocupa dois ou mais espaços; se nem a folha inteira bastar, a letra diminui até caber.
+  useEffect(() => {
+    const before = () => {
+      flushSync(() => { setPrinting(true); setFit({}); });
+      if (paper !== "a4" || !pageRef.current) return;
+      const cell = (284 / rows) * (96 / 25.4);
+      const next: Fit = {};
+      pageRef.current.querySelectorAll<HTMLElement>(".note[data-id]").forEach(note => {
+        const last = note.lastElementChild as HTMLElement | null;
+        if (!last) return;
+        const height = last.getBoundingClientRect().bottom - note.getBoundingClientRect().top + parseFloat(getComputedStyle(note).paddingBottom);
+        const span = Math.min(rows, Math.max(1, Math.ceil(height / cell - 0.01)));
+        next[note.dataset.id!] = { span, zoom: height > rows * cell ? (rows * cell) / height * 0.97 : 1 };
+      });
+      flushSync(() => setFit(next));
+    };
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+  }, [paper, rows]);
   const day = data?.day ?? data?.settings.currentDay ?? "";
 
   async function print() {
     if (!selected.length || busy) return;
-    if (selected.some(order => !links[order.id]) && !window.confirm("Os QR codes de confirmar ainda estão carregando. Imprimir sem eles?")) return;
+    if (selected.some(order => order.method === "delivery" && !links[order.id]) && !window.confirm("Os QR codes de confirmar ainda estão carregando. Imprimir sem eles?")) return;
     if (reprints && !window.confirm(`${reprints} ${reprints === 1 ? "nota já foi impressa" : "notas já foram impressas"} antes. Imprimir de novo mesmo assim?`)) return;
     setBusy(true);
     setError("");
@@ -141,7 +191,7 @@ export default function AdminNotes() {
   const choice = <T extends string>(value: T, current: T, set: (value: T) => void, text: string) =>
     <button type="button" className={value === current ? "selected" : ""} aria-pressed={value === current} onClick={() => set(value)}>{text}</button>;
 
-  return <div className={`notes-page paper-${paper} per-${perSheet} cols-${cols}`} style={{ "--cols": cols, "--rows": rows } as CSSProperties}>
+  return <div ref={pageRef} className={`notes-page paper-${paper} per-${perSheet} cols-${cols}${printing ? " printing" : ""}`} style={{ "--cols": cols, "--rows": rows } as CSSProperties}>
     <header className="notes-bar">
       <Link href="/admin" className="notes-back"><ArrowLeft size={16} aria-hidden="true" /> Painel</Link>
       <div className="notes-title">
@@ -168,9 +218,10 @@ export default function AdminNotes() {
     {data && !selected.length && <p className="notes-empty">{which === "new" && paid.length ? "Todas as notas pagas já foram impressas. Os pedidos novos aparecem aqui sozinhos." : "Nenhum pedido pago nesse filtro ainda."}</p>}
 
     <div className="notes-list">
-      {sheets.map((sheet, page) => <div key={page} className="notes-sheet">{sheet.map(order => {
+      {sheets.map((sheet, page) => <div key={page} className="notes-sheet">{sheet.map(({ order, row, col, span, zoom }) => {
         const delivery = order.method === "delivery";
-        return <article key={order.id} className={`note${order.printed_at ? " is-printed" : ""}`}>
+        const place = printing && paper === "a4" ? { gridColumn: col + 1, gridRow: `${row + 1} / span ${span}`, zoom } : undefined;
+        return <article key={order.id} data-id={order.id} style={place} className={`note${order.printed_at ? " is-printed" : ""}${col === cols - 1 ? " last-col" : ""}`}>
           {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""}</p>}
           <div className="note-brand"><Image src="/pablo/pablo-acenando.webp" alt="" width={503} height={700} sizes="32px" /><span>BLUECKYARDIGANS</span><small>Noite do Hambúrguer</small></div>
           <div className="note-head">
@@ -185,7 +236,7 @@ export default function AdminNotes() {
           {order.notes && <p className="note-obs"><b>Obs.:</b> {order.notes}</p>}
           <div className="note-qrs">
             {delivery && order.address && <figure><QrCode value={deliveryDirectionsUrl(order.address, order.neighborhood)} label="Rota no Google Maps" /><figcaption>Rota no Maps</figcaption></figure>}
-            {links[order.id] && <figure><QrCode value={links[order.id]} label={delivery ? "Confirmar entrega" : "Confirmar retirada"} /><figcaption>{delivery ? "Confirmar entrega" : "Confirmar retirada"}</figcaption></figure>}
+            {delivery && links[order.id] && <figure><QrCode value={links[order.id]} label="Confirmar entrega" /><figcaption>Confirmar entrega</figcaption></figure>}
           </div>
           <div className="note-foot"><span>{order.burger_count} {order.burger_count === 1 ? "hambúrguer" : "hambúrgueres"}</span><strong>{order.total === null ? "—" : money(order.total)} · PAGO</strong></div>
         </article>;
