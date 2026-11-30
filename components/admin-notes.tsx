@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, CheckCircle2, Printer, RefreshCw } from "lucide-react";
@@ -18,6 +18,9 @@ type Which = "new" | "all";
 type Method = "all" | "delivery" | "pickup";
 type Sort = "paid" | "neighborhood";
 type Paper = "a4" | "thermal";
+type PerSheet = "2" | "4" | "6" | "9";
+// Grade de cada folha A4: colunas × linhas.
+const grid: Record<PerSheet, [number, number]> = { "2": [1, 2], "4": [2, 2], "6": [2, 3], "9": [3, 3] };
 
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const time = (value: string) => new Date(value).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
@@ -33,11 +36,19 @@ export default function AdminNotes() {
   const [sort, setSort] = useState<Sort>("paid");
   // Papel padrão é A4 com várias notas por folha; a térmica imprime uma nota por corte. A escolha fica salva neste navegador.
   const [paper, setPaperState] = useState<Paper>("a4");
+  const [perSheet, setPerSheetState] = useState<PerSheet>("4");
   useEffect(() => {
-    const timer = window.setTimeout(() => { try { if (localStorage.getItem("notes-paper") === "thermal") setPaperState("thermal"); } catch { /* sem armazenamento */ } }, 0);
+    const timer = window.setTimeout(() => {
+      try {
+        if (localStorage.getItem("notes-paper") === "thermal") setPaperState("thermal");
+        const saved = localStorage.getItem("notes-per-sheet");
+        if (saved && saved in grid) setPerSheetState(saved as PerSheet);
+      } catch { /* sem armazenamento */ }
+    }, 0);
     return () => window.clearTimeout(timer);
   }, []);
   const setPaper = (value: Paper) => { setPaperState(value); try { localStorage.setItem("notes-paper", value); } catch { /* sem armazenamento */ } };
+  const setPerSheet = (value: PerSheet) => { setPerSheetState(value); try { localStorage.setItem("notes-per-sheet", value); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
   const [lastBatch, setLastBatch] = useState<{ ids: string[]; at: string } | null>(null);
 
@@ -71,6 +82,10 @@ export default function AdminNotes() {
       ? (a.method === "pickup" ? "zzz" : a.neighborhood || "").localeCompare(b.method === "pickup" ? "zzz" : b.neighborhood || "", "pt-BR") || number.get(a.id)! - number.get(b.id)!
       : number.get(a.id)! - number.get(b.id)!);
   const reprints = selected.filter(order => order.printed_at).length;
+  // No A4 as notas vão em grupos de uma folha cada, para sair sempre a mesma quantidade por página.
+  const size = paper === "a4" ? Number(perSheet) : selected.length || 1;
+  const sheets = Array.from({ length: Math.ceil(selected.length / size) }, (_, index) => selected.slice(index * size, (index + 1) * size));
+  const [cols, rows] = grid[perSheet];
   const day = data?.day ?? data?.settings.currentDay ?? "";
 
   async function print() {
@@ -109,7 +124,7 @@ export default function AdminNotes() {
   const choice = <T extends string>(value: T, current: T, set: (value: T) => void, text: string) =>
     <button type="button" className={value === current ? "selected" : ""} aria-pressed={value === current} onClick={() => set(value)}>{text}</button>;
 
-  return <div className={`notes-page paper-${paper}`}>
+  return <div className={`notes-page paper-${paper} per-${perSheet} cols-${cols}`} style={{ "--cols": cols, "--rows": rows } as CSSProperties}>
     <header className="notes-bar">
       <Link href="/admin" className="notes-back"><ArrowLeft size={16} aria-hidden="true" /> Painel</Link>
       <div className="notes-title">
@@ -125,7 +140,8 @@ export default function AdminNotes() {
       <div className="notes-group" role="group" aria-label="Quais notas">{choice<Which>("new", which, setWhich, `Só novas (${fresh.length})`)}{choice<Which>("all", which, setWhich, `Todas (${paid.length})`)}</div>
       <div className="notes-group" role="group" aria-label="Tipo de pedido">{choice<Method>("all", method, setMethod, "Tudo")}{choice<Method>("delivery", method, setMethod, "Entrega")}{choice<Method>("pickup", method, setMethod, "Retirada")}</div>
       <div className="notes-group" role="group" aria-label="Ordem">{choice<Sort>("paid", sort, setSort, "Ordem do pagamento")}{choice<Sort>("neighborhood", sort, setSort, "Por bairro")}</div>
-      <div className="notes-group" role="group" aria-label="Papel">{choice<Paper>("a4", paper, setPaper, "Folha A4 · 3 colunas")}{choice<Paper>("thermal", paper, setPaper, "Térmica · 1 por nota")}</div>
+      <div className="notes-group" role="group" aria-label="Papel">{choice<Paper>("a4", paper, setPaper, "Folha A4")}{choice<Paper>("thermal", paper, setPaper, "Térmica · 1 por nota")}</div>
+      {paper === "a4" && <div className="notes-group" role="group" aria-label="Notas por folha A4"><span className="notes-group-label">Por folha</span>{(Object.keys(grid) as PerSheet[]).map(value => <Fragment key={value}>{choice<PerSheet>(value, perSheet, setPerSheet, value)}</Fragment>)}</div>}
       <span className="notes-refresh"><RefreshCw size={13} aria-hidden="true" /> Atualiza sozinho</span>
     </section>
 
@@ -134,7 +150,7 @@ export default function AdminNotes() {
     {data && !selected.length && <p className="notes-empty">{which === "new" && paid.length ? "Todas as notas pagas já foram impressas. Os pedidos novos aparecem aqui sozinhos." : "Nenhum pedido pago nesse filtro ainda."}</p>}
 
     <div className="notes-list">
-      {selected.map(order => {
+      {sheets.map((sheet, page) => <div key={page} className="notes-sheet">{sheet.map(order => {
         const delivery = order.method === "delivery";
         return <article key={order.id} className={`note${order.printed_at ? " is-printed" : ""}`}>
           {order.printed_at && <p className="note-flag">Já impressa às {time(order.printed_at)}{(order.print_count ?? 0) > 1 ? ` · ${order.print_count}×` : ""}</p>}
@@ -151,7 +167,7 @@ export default function AdminNotes() {
           {order.notes && <p className="note-obs"><b>Obs.:</b> {order.notes}</p>}
           <div className="note-foot"><span>{order.burger_count} {order.burger_count === 1 ? "hambúrguer" : "hambúrgueres"}</span><strong>{order.total === null ? "—" : money(order.total)} · PAGO</strong></div>
         </article>;
-      })}
+      })}</div>)}
     </div>
   </div>;
 }
