@@ -273,6 +273,7 @@
 .footer-fish { transform: scaleX(-1); }
 .footer-title-row { display: flex; align-items: center; gap: 12px; }
 .footer-title-row .brand-avatar-wrap { flex: none; transform: scale(1.25); transform-origin: left center; margin-right: 8px; }
+.footer-title-row .brand-avatar { border-radius: 50%; box-shadow: 0 0 0 2px var(--brand-yellow); }
 .footer-year { display: inline-block; margin-left: 4px; padding: 2px 8px 0; border-radius: 6px; background: #ffd23f; color: #071b50; font-size: .72em; vertical-align: .14em; transform: rotate(-4deg); }
 .footer-title-row { margin-top: 14px; }
 .site-shell .footer-inner .footer-year { font-family: "Barlow Condensed", Arial, sans-serif; font-size: clamp(18px, 2vw, 24px); font-weight: 800; line-height: 1.1; padding: 3px 9px 1px; vertical-align: .18em; }
