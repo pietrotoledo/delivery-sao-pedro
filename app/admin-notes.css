@@ -22,6 +22,17 @@
 .notes-done span { flex: 1; }
 .notes-done button { min-height: 34px; padding: 6px 14px; border: 1px solid #1b6a3c; border-radius: 8px; background: #fff; color: #1b6a3c; font-weight: 800; cursor: pointer; }
 .notes-empty { background: #fff; color: #61728e; text-align: center; padding: 40px 16px; }
+/* Escolher quais notas imprimir */
+.notes-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; padding: 10px 12px 10px 16px; border-radius: 12px; background: #fff; border: 1px solid #dbe4f2; font-size: 14px; color: #435477; }
+.notes-pickbar span { flex: 1 1 260px; }
+.notes-pickbar b { color: var(--brand-blue, #173f92); font-size: 16px; }
+.notes-pickbar button { min-height: 34px; padding: 6px 14px; border: 1px solid #c9d6ec; border-radius: 8px; background: #f6f9fe; color: var(--brand-blue, #173f92); font-size: 13px; font-weight: 800; cursor: pointer; }
+.notes-pickbar button:disabled { opacity: .45; cursor: default; }
+.note-pick { display: flex; align-items: center; gap: 8px; margin: -6px -6px 10px; padding: 7px 9px; border-radius: 6px; background: #e8f0ff; color: #173f92; font-size: 13px; font-weight: 800; cursor: pointer; user-select: none; }
+.note-pick input { width: 18px; height: 18px; margin: 0; accent-color: #173f92; cursor: pointer; }
+.note { transition: opacity .15s, filter .15s; }
+.note.is-skipped { opacity: .45; filter: grayscale(1); }
+.note.is-skipped .note-pick { opacity: 1; background: #eef1f6; color: #61728e; }
 
 /* Prévia: as notas no tamanho de uma bobina de 80 mm, lado a lado */
 .notes-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; align-items: start; }
@@ -56,14 +67,14 @@
   body { background: #fff !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .notes-page { padding: 0; background: #fff; }
-  .notes-bar, .notes-options, .notes-error, .notes-done, .notes-empty, .privacy-notice, .legal-links { display: none !important; }
+  .notes-bar, .notes-options, .notes-pickbar, .note-pick, .notes-error, .notes-done, .notes-empty, .privacy-notice, .legal-links { display: none !important; }
 }
 
 /* Layout do papel. A classe .printing entra logo antes de imprimir (evento beforeprint), para a página medir cada nota no tamanho real e encaixar as longas. */
 .printing .notes-list { width: 198mm; }
 .printing .note { border-radius: 0; break-inside: avoid; }
 /* O aviso de já impressa serve só para a tela: no papel a nota sai limpa. */
-.printing .note-flag { display: none !important; }
+.printing .note-flag, .printing .note-pick { display: none !important; }
 .printing .note-address { background: none; }
 
 /* A4: a folha é uma grade (2, 4, 6 ou 9 espaços) com linha tracejada para recortar. Nota longa ocupa mais de um espaço na vertical. */
