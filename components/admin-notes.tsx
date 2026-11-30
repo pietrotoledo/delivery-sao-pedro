@@ -7,6 +7,8 @@ import { ArrowLeft, CheckCircle2, Printer, RefreshCw } from "lucide-react";
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { requestJson } from "@/lib/client-request";
 import { dayLabel } from "./admin-report";
+import QrCode from "./qr-code";
+import { deliveryDirectionsUrl } from "@/lib/delivery-links";
 
 type Order = {
   id: string; name: string; method: string; neighborhood: string | null; address: string | null; notes: string | null;
@@ -53,6 +55,7 @@ export default function AdminNotes() {
   const isDefault = saved.paper === paper && (paper === "thermal" || saved.perSheet === perSheet);
   const makeDefault = () => { const next = { paper, perSheet }; setSaved(next); try { localStorage.setItem("notes-default", JSON.stringify(next)); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
+  const [links, setLinks] = useState<Record<string, string>>({});
   const [lastBatch, setLastBatch] = useState<{ ids: string[]; at: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -84,6 +87,16 @@ export default function AdminNotes() {
     .sort((a, b) => sort === "neighborhood"
       ? (a.method === "pickup" ? "zzz" : a.neighborhood || "").localeCompare(b.method === "pickup" ? "zzz" : b.neighborhood || "", "pt-BR") || number.get(a.id)! - number.get(b.id)!
       : number.get(a.id)! - number.get(b.id)!);
+  // Link da equipe de cada pedido pago, para o QR "Confirmar". Busca só os que ainda não tem.
+  const missing = paid.filter(order => !links[order.id]).map(order => order.id).join(",");
+  useEffect(() => {
+    if (!missing) return;
+    let cancelled = false;
+    requestJson<{ links?: Record<string, string> }>("/api/admin/print-notes/links", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: missing.split(",").slice(0, 500) }),
+    }).then(({ result }) => { if (!cancelled && result.links) setLinks(current => ({ ...current, ...result.links })); }).catch(() => { /* a nota sai sem o QR de confirmar */ });
+    return () => { cancelled = true; };
+  }, [missing]);
   const reprints = selected.filter(order => order.printed_at).length;
   // No A4 as notas vão em grupos de uma folha cada, para sair sempre a mesma quantidade por página.
   const size = paper === "a4" ? Number(perSheet) : selected.length || 1;
@@ -93,6 +106,7 @@ export default function AdminNotes() {
 
   async function print() {
     if (!selected.length || busy) return;
+    if (selected.some(order => !links[order.id]) && !window.confirm("Os QR codes de confirmar ainda estão carregando. Imprimir sem eles?")) return;
     if (reprints && !window.confirm(`${reprints} ${reprints === 1 ? "nota já foi impressa" : "notas já foram impressas"} antes. Imprimir de novo mesmo assim?`)) return;
     setBusy(true);
     setError("");
@@ -169,6 +183,10 @@ export default function AdminNotes() {
           {order.delivery_driver_name && <p className="note-meta">Entregador: {order.delivery_driver_name}</p>}
           <ul className="note-items">{items(order).map((line, index) => <li key={index}>{line}</li>)}</ul>
           {order.notes && <p className="note-obs"><b>Obs.:</b> {order.notes}</p>}
+          <div className="note-qrs">
+            {delivery && order.address && <figure><QrCode value={deliveryDirectionsUrl(order.address, order.neighborhood)} label="Rota no Google Maps" /><figcaption>Rota no Maps</figcaption></figure>}
+            {links[order.id] && <figure><QrCode value={links[order.id]} label={delivery ? "Confirmar entrega" : "Confirmar retirada"} /><figcaption>{delivery ? "Confirmar entrega" : "Confirmar retirada"}</figcaption></figure>}
+          </div>
           <div className="note-foot"><span>{order.burger_count} {order.burger_count === 1 ? "hambúrguer" : "hambúrgueres"}</span><strong>{order.total === null ? "—" : money(order.total)} · PAGO</strong></div>
         </article>;
       })}</div>)}

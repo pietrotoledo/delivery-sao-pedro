@@ -43,6 +43,11 @@
 .note-items li { margin-bottom: 4px; font-weight: 700; }
 .note-obs { margin: 8px 0 0; padding: 6px 8px; border: 2px solid #000; border-radius: 4px; font-size: 13px; }
 .notes-sheet { display: contents; }
+.note-qrs { display: flex; gap: 12px; margin-top: 10px; }
+.note-qrs:empty { display: none; }
+.note-qrs figure { margin: 0; text-align: center; }
+.note-qrs .qr-code { display: block; width: 96px; height: 96px; }
+.note-qrs figcaption { margin-top: 2px; font-size: 11px; font-weight: 800; }
 .note-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #999; font-size: 13px; }
 
 @media print {
@@ -83,6 +88,13 @@
   .per-4 .note-meta, .per-4 .note-address, .per-4 .note-obs, .per-4 .note-foot { font-size: 13.5px; }
 
   /* 6 por folha */
+  .per-2 .note-qrs .qr-code { width: 34mm; height: 34mm; }
+  .per-4 .note-qrs .qr-code { width: 27mm; height: 27mm; }
+  .per-6 .note-qrs .qr-code { width: 22mm; height: 22mm; }
+  .per-9 .note-qrs .qr-code { width: 18mm; height: 18mm; }
+  .per-9 .note-qrs figcaption { font-size: 8px; }
+  .paper-thermal .note-qrs { justify-content: center; }
+  .paper-thermal .note-qrs .qr-code { width: 30mm; height: 30mm; }
   .per-6 .note { padding: 4mm; font-size: 12.5px; }
   .per-6 .note-number { font-size: 30px; }
   .per-6 .note-method { font-size: 12px; }
