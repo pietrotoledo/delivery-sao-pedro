@@ -13,6 +13,8 @@
 .notes-group button { min-height: 34px; padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: #435477; font-size: 13px; font-weight: 800; cursor: pointer; }
 .notes-group button.selected { background: #fff; color: var(--brand-blue, #173f92); box-shadow: 0 1px 4px rgba(13, 46, 110, .12); }
 .notes-group-label { align-self: center; padding: 0 8px 0 6px; font-size: 12px; font-weight: 800; color: #61728e; }
+.notes-default { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 6px 12px; border: 1px dashed #9fb0cc; border-radius: 10px; background: transparent; color: var(--brand-blue, #173f92); font-size: 13px; font-weight: 800; cursor: pointer; }
+.notes-default:disabled { border-color: transparent; color: #1b6a3c; cursor: default; }
 .notes-refresh { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; color: #8a97b0; }
 .notes-error, .notes-done, .notes-empty { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; }
 .notes-error { background: #fdecee; color: #9a3040; }

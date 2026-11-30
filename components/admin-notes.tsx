@@ -34,21 +34,24 @@ export default function AdminNotes() {
   const [which, setWhich] = useState<Which>("new");
   const [method, setMethod] = useState<Method>("all");
   const [sort, setSort] = useState<Sort>("paid");
-  // Papel padrão é A4 com várias notas por folha; a térmica imprime uma nota por corte. A escolha fica salva neste navegador.
-  const [paper, setPaperState] = useState<Paper>("a4");
-  const [perSheet, setPerSheetState] = useState<PerSheet>("4");
+  // Sem padrão salvo, abre em Folha A4 com 4 notas por folha. Trocar a opção vale só agora;
+  // o botão "Definir como padrão" guarda a escolha neste navegador para as próximas vezes.
+  const [paper, setPaper] = useState<Paper>("a4");
+  const [perSheet, setPerSheet] = useState<PerSheet>("4");
+  const [saved, setSaved] = useState<{ paper: Paper; perSheet: PerSheet }>({ paper: "a4", perSheet: "4" });
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        if (localStorage.getItem("notes-paper") === "thermal") setPaperState("thermal");
-        const saved = localStorage.getItem("notes-per-sheet");
-        if (saved && saved in grid) setPerSheetState(saved as PerSheet);
+        const stored = JSON.parse(localStorage.getItem("notes-default") || "null") as { paper?: string; perSheet?: string } | null;
+        if (!stored) return;
+        const next = { paper: stored.paper === "thermal" ? "thermal" as const : "a4" as const, perSheet: stored.perSheet && stored.perSheet in grid ? stored.perSheet as PerSheet : "4" as const };
+        setSaved(next); setPaper(next.paper); setPerSheet(next.perSheet);
       } catch { /* sem armazenamento */ }
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
-  const setPaper = (value: Paper) => { setPaperState(value); try { localStorage.setItem("notes-paper", value); } catch { /* sem armazenamento */ } };
-  const setPerSheet = (value: PerSheet) => { setPerSheetState(value); try { localStorage.setItem("notes-per-sheet", value); } catch { /* sem armazenamento */ } };
+  const isDefault = saved.paper === paper && (paper === "thermal" || saved.perSheet === perSheet);
+  const makeDefault = () => { const next = { paper, perSheet }; setSaved(next); try { localStorage.setItem("notes-default", JSON.stringify(next)); } catch { /* sem armazenamento */ } };
   const [busy, setBusy] = useState(false);
   const [lastBatch, setLastBatch] = useState<{ ids: string[]; at: string } | null>(null);
 
@@ -142,6 +145,7 @@ export default function AdminNotes() {
       <div className="notes-group" role="group" aria-label="Ordem">{choice<Sort>("paid", sort, setSort, "Ordem do pagamento")}{choice<Sort>("neighborhood", sort, setSort, "Por bairro")}</div>
       <div className="notes-group" role="group" aria-label="Papel">{choice<Paper>("a4", paper, setPaper, "Folha A4")}{choice<Paper>("thermal", paper, setPaper, "Térmica · 1 por nota")}</div>
       {paper === "a4" && <div className="notes-group" role="group" aria-label="Notas por folha A4"><span className="notes-group-label">Por folha</span>{(Object.keys(grid) as PerSheet[]).map(value => <Fragment key={value}>{choice<PerSheet>(value, perSheet, setPerSheet, value)}</Fragment>)}</div>}
+      <button type="button" className="notes-default" disabled={isDefault} onClick={makeDefault}>{isDefault ? <><CheckCircle2 size={14} aria-hidden="true" /> Padrão</> : "Definir como padrão"}</button>
       <span className="notes-refresh"><RefreshCw size={13} aria-hidden="true" /> Atualiza sozinho</span>
     </section>
 
