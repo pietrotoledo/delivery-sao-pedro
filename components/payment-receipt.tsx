@@ -1,4 +1,4 @@
-import { MessageCircle } from "lucide-react";
+import WhatsAppIcon from "@/components/whatsapp-icon";
 import { phoneLabel } from "@/lib/store-contact";
 
 type Props = { phone: string; orderId: string; customerName: string; total: number };
@@ -12,7 +12,7 @@ export default function PaymentReceipt({ phone, orderId, customerName, total }: 
     <h3 id="payment-receipt-title">Já fez o pagamento?</h3>
     <p>Envie o comprovante pelo WhatsApp para a gente conferir seu pagamento.</p>
     <a className="button-whatsapp" href={`https://wa.me/${phone}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer">
-      <MessageCircle size={22} aria-hidden="true" />
+      <WhatsAppIcon />
       <span>Enviar comprovante pelo WhatsApp</span>
     </a>
     <p className="payment-receipt-help">Ao abrir a conversa, anexe a foto ou o PDF do comprovante e envie. Você também pode enviar após a confirmação do pedido.</p>

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import type { ReactNode } from "react";
-import { MessageCircle } from "lucide-react";
+import WhatsAppIcon from "./whatsapp-icon";
 import BrandAvatar from "./brand-avatar";
 import { defaultStoreWhatsapp, phoneLabel } from "@/lib/store-contact";
 
@@ -17,7 +17,7 @@ export default function ErrorScreen({ code, title, message, action }: { code: st
         {action}
         <Link className="button button-yellow" href="/">Voltar ao cardápio</Link>
       </div>
-      <a className="error-help" href={whatsapp} target="_blank" rel="noopener noreferrer"><MessageCircle size={18} aria-hidden="true" /> Precisa de ajuda? Fale com a gente no WhatsApp <strong>{phoneLabel(defaultStoreWhatsapp)}</strong></a>
+      <a className="error-help" href={whatsapp} target="_blank" rel="noopener noreferrer"><WhatsAppIcon size={18} /> Precisa de ajuda? Fale com a gente no WhatsApp <strong>{phoneLabel(defaultStoreWhatsapp)}</strong></a>
     </main>
   </div>;
 }
