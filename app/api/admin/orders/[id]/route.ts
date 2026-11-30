@@ -14,8 +14,10 @@ export async function PATCH(request: Request, context: {params:Promise<{id:strin
   const now = new Date().toISOString();
   if (body.action === "quote") {
     if (order.method !== "delivery" || order.paid_at || order.checkout_url || !Number.isInteger(body.fee) || body.fee! < 0 || body.fee! > 10000) return json({error:"Taxa inválida."},400);
-    await db().prepare("UPDATE orders SET delivery_fee=?,total=?,status='ready_for_payment',updated_at=? WHERE id=?")
+    // Pedido expirado já devolveu o estoque: reabrir aqui faria o estoque voltar duas vezes na próxima expiração.
+    const quoted = await db().prepare("UPDATE orders SET delivery_fee=?,total=?,status='ready_for_payment',updated_at=? WHERE id=? AND paid_at IS NULL AND checkout_url IS NULL AND status IN ('ready_for_payment','awaiting_payment')")
       .bind(body.fee,order.subtotal+body.fee!,now,id).run();
+    if (!quoted.meta.changes) return json({error:"Este pedido expirou ou já mudou de situação. Peça para o cliente fazer um novo pedido."},409);
     if (paymentHandle()) {
       try {
         const updated = await getOrder(id);

@@ -20,6 +20,8 @@ import { BackyardFence, BackyardHouses, Bunting, FooterSea, NightSky, PabloTrack
 
 type Product = MenuProduct;
 type PublicData = { menu: Product[]; capacity: number; paid: number; burgersLeft?: number; paused: boolean; demo: boolean; currentDay?: string };
+// A partir de quantos hambúrgueres restantes o site mostra o aviso de que está acabando.
+const lowStockWarning = 40;
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 export default function Storefront() {
   const [data, setData] = useState<PublicData | null>(null);
@@ -144,7 +146,7 @@ export default function Storefront() {
         <PabloTracks /><div className="section-head"><div><p className="section-kicker">Cardápio da noite</p><h2>Escolha seu pedido.</h2></div><p>Combo completo ou só o hambúrguer. Depois, acrescente o que quiser.</p></div>
         {!data && !loadError && <p className="menu-feedback" role="status"><span className="propeller-loader" aria-hidden="true"><i /></span>Carregando cardápio...</p>}
         {loadError && <p className="menu-feedback" role="alert">Não foi possível carregar o cardápio. <button type="button" onClick={() => window.location.reload()}>Tentar novamente</button></p>}
-        {data?.paused && <div className="notice">Os pedidos estão pausados no momento. Volte mais tarde para comprar.</div>}{!data?.paused && data?.burgersLeft === 0 && <div className="notice">Os hambúrgueres esgotaram. Obrigado pelo interesse!</div>}
+        {data?.paused && <div className="notice">Os pedidos estão pausados no momento. Volte mais tarde para comprar.</div>}{!data?.paused && data?.burgersLeft === 0 && <div className="notice">Os hambúrgueres esgotaram. Obrigado pelo interesse!</div>}{/* Só avisa quando está acabando: "restam 149" passaria a impressão de pouca procura. */}{!data?.paused && data?.burgersLeft !== undefined && data.burgersLeft > 0 && data.burgersLeft <= lowStockWarning && <div className="notice notice-low-stock" role="status"><strong>Restam só {data.burgersLeft} {data.burgersLeft === 1 ? "hambúrguer" : "hambúrgueres"}.</strong> Quando acabar, as vendas fecham.</div>}
         {data && <StorefrontMenu products={data.menu} cart={cart} paused={data.paused} onChange={change} onAddCombo={addCombo} onUpgrade={upgrade} />}
       </section>
       <section className="order-section" id="pedido"><div className="wrap order-layout">

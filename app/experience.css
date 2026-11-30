@@ -666,8 +666,8 @@ button { -webkit-touch-callout: none; }
 .admin-main .admin-order { border: 1px solid #dce5f2; border-radius: 14px; padding: 22px; box-shadow: 0 6px 22px rgba(13,46,110,.035); }
 .admin-main .admin-order-top h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 18px; }
 .admin-main .admin-order-top h3 > span { min-width: 0; overflow-wrap: anywhere; }
-.admin-main .admin-order-whatsapp { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; height: 28px; border: 1px solid #dcebe1; border-radius: 7px; background: #f3f8f5; color: #287348; text-decoration: none; }
-@media (hover: hover) and (pointer: fine) { .admin-main .admin-order-whatsapp:hover { background: #e5f2e9; border-color: #a8cdb5; } }
+.admin-main .admin-order-whatsapp { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; border-radius: 999px; background: #25d366; color: #fff; font-size: 12px; font-weight: 800; line-height: 1; text-decoration: none; text-shadow: 0 1px 1px rgba(0, 0, 0, .15); }
+@media (hover: hover) and (pointer: fine) { .admin-main .admin-order-whatsapp:hover { background: #1ebe5d; } }
 .admin-main .status-pill { border: 1px solid #d9e4fb; }
 .admin-main .status-preparing { background: #fff3ce; color: #74520b; border-color: #f8dfa0; }
 .admin-main .status-ready, .admin-main .status-out_for_delivery { background: #e7f5ec; color: #1b6a3c; border-color: #c8e9d3; }
@@ -1060,3 +1060,22 @@ button { -webkit-touch-callout: none; }
   .checkout-mobile-bar button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 10px; background: var(--brand-yellow, #ffda43); color: #142f65; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
   .checkout-page { padding-bottom: 84px; }
 }
+
+/* Recomende para um amigo: aparece no pedido pago. */
+.recommend-card { margin-top: 20px; padding: 22px; border: 2px solid #ffda43; border-radius: 16px; background: linear-gradient(180deg, #fffbea, #fff); }
+.recommend-kicker { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; color: #b4232f; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.recommend-card h3 { margin: 0 0 8px; color: var(--brand-deep); font-family: "DM Sans", Arial, sans-serif; font-size: 22px; line-height: 1.2; letter-spacing: -.01em; text-transform: none; }
+.recommend-card > p { margin: 0; color: var(--brand-deep); font-size: 15px; line-height: 1.5; }
+.recommend-steps { display: grid; gap: 8px; margin: 16px 0 12px; padding: 0; list-style: none; }
+.recommend-steps li { display: flex; align-items: center; gap: 10px; color: #33456a; font-size: 14px; line-height: 1.4; }
+.recommend-steps b { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand-deep, #0d2a66); color: #fff; font-size: 12px; }
+.recommend-preview { margin-bottom: 14px; color: #526582; font-size: 13px; }
+.recommend-preview summary { cursor: pointer; font-weight: 800; color: var(--brand-blue, #2354b6); }
+.recommend-preview pre { margin: 8px 0 0; padding: 12px 14px; border-radius: 10px 10px 10px 2px; background: #dcf8c6; color: #1f2c24; font: inherit; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.recommend-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.recommend-actions .button-whatsapp { flex: 1 1 220px; justify-content: center; }
+.recommend-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 48px; padding: 10px 16px; border: 1px solid #d5deec; border-radius: 12px; background: #fff; color: var(--brand-deep); font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .recommend-secondary:hover { background: #f3f6fb; } }
+.recommend-actions .button-whatsapp { margin-top: 0; }
+.notice.notice-low-stock { border-left: 4px solid #e2463f; background: #fff1ef; color: #7a1f1a; }
+.notice.notice-low-stock strong { color: #b4232f; }

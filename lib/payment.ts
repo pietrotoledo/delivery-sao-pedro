@@ -48,8 +48,10 @@ export async function createCheckout(order: Order, origin: string) {
   });
   const result = await response.json() as {url?:string};
   if (!response.ok || !result.url || !result.url.startsWith("https://")) throw new Error("Não foi possível gerar o link Pix. Tente novamente.");
-  await db().prepare("UPDATE orders SET checkout_url = ?, payment_mode = 'infinitepay', status = 'awaiting_payment', updated_at = ? WHERE id = ?")
+  // Só um pedido ainda aguardando pagamento recebe o link; se expirou enquanto o link era gerado, ele não volta a valer.
+  const saved = await db().prepare("UPDATE orders SET checkout_url = ?, payment_mode = 'infinitepay', status = 'awaiting_payment', updated_at = ? WHERE id = ? AND paid_at IS NULL AND status IN ('ready_for_payment','awaiting_payment')")
     .bind(result.url, new Date().toISOString(), order.id).run();
+  if (!saved.meta.changes) throw new Error("Este pedido expirou porque o Pix não foi pago a tempo. Faça um novo pedido.");
   scheduleOrderNotifications(order.id, "pix_available", origin);
   return { demo:false as const, url:result.url };
 }

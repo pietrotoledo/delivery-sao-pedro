@@ -142,3 +142,11 @@
 @media (prefers-reduced-motion: reduce) { .admin-head-pablo, .admin-hero-pablo { animation: none; } }
 @media print { .admin-head-pablo, .admin-hero, .admin-toolbar { display: none !important; } }
 .admin-main .metric-grid .metric > small { display: block; margin-top: 4px; }
+
+/* Sair do painel: no pé da barra lateral (computador) e no fim das abas (celular). */
+.admin-side .side-logout { display: flex; align-items: center; gap: 10px; width: calc(100% - 18px); min-height: 42px; margin: 8px 9px 0; padding: 9px 12px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; background: transparent; color: #c4d3f0; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background-color .15s, color .15s; }
+.admin-side .side-logout:focus-visible { outline: 2px solid #ffda43; outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .admin-side .side-logout:hover { background: rgba(255,255,255,.09); color: #fff; } }
+.admin-tabs .tab-logout { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 11px 14px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: #a22b35; font: inherit; font-size: 14px; font-weight: 800; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .admin-side .side-logout { transition: none; } }
+@media (max-width: 700px) { .admin-side .side-logout { display: none; } }

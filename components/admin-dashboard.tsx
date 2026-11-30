@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, MessageCircle, PackageCheck, Printer, RefreshCw, Search, ShoppingBag, Truck, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, PackageCheck, Printer, RefreshCw, Search, ShoppingBag, Truck, Undo2 } from "lucide-react";
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { eventLocation } from "@/lib/event-location";
 import { addressWithNeighborhood } from "@/lib/delivery-links";
@@ -14,6 +14,7 @@ import AdminContacts from "./admin-contacts";
 import DeliveryDashboard from "./delivery-dashboard";
 import useDeliverySync from "./use-delivery-sync";
 import { startVisiblePolling } from "@/lib/visible-polling";
+import WhatsAppIcon from "./whatsapp-icon";
 import AdminKanban from "./admin-kanban";
 import AdminReport, { dayLabel } from "./admin-report";
 import AdminDays, { type SalesDay } from "./admin-days";
@@ -388,7 +389,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
               const busy = busyOrderId === order.id;
               const whatsapp = whatsappHref(order.phone);
               return <article className="admin-order" key={order.id}>
-                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><MessageCircle size={15} aria-hidden="true" /></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {order.phone}{order.email ? ` · ${order.email}` : ""}</small></div><span className="admin-order-pills">{order.paid_at && order.status !== "refunded" && <span className={`print-pill${order.printed_at ? " is-printed" : ""}`} title={order.printed_at ? `Impressa ${order.print_count ?? 1}× · última às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Nota ainda não impressa"}><Printer size={12} aria-hidden="true" /> {order.printed_at ? `Impressa ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Sem nota"}</span>}<span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></span></div>
+                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><WhatsAppIcon size={15} /><span>WhatsApp</span></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {order.phone}{order.email ? ` · ${order.email}` : ""}</small></div><span className="admin-order-pills">{order.paid_at && order.status !== "refunded" && <span className={`print-pill${order.printed_at ? " is-printed" : ""}`} title={order.printed_at ? `Impressa ${order.print_count ?? 1}× · última às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Nota ainda não impressa"}><Printer size={12} aria-hidden="true" /> {order.printed_at ? `Impressa ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Sem nota"}</span>}<span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></span></div>
                 <span className={`admin-order-method ${order.method === "pickup" ? "is-pickup" : "is-delivery"}`}>{order.method === "pickup" ? <ShoppingBag size={14} aria-hidden="true" /> : <Truck size={14} aria-hidden="true" />}{order.method === "pickup" ? "Retirada" : "Delivery"}</span>
                 <p className="admin-order-items">{products.flatMap(item => orderItemLabels({ ...item, name: item.name || names[item.id] || item.id })).join(" · ")}</p>
                 <div className="admin-order-facts"><span>{order.method === "delivery" ? `Entrega · ${addressWithNeighborhood(order.address, order.neighborhood)}${order.delivery_fee === null && order.total !== null ? " · taxa a combinar no WhatsApp" : ""}` : `Retirada no ${eventLocation.name}`}</span><strong>{order.total === null ? "Total a definir" : money(order.total)}</strong></div>
