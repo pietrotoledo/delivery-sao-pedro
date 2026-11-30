@@ -125,6 +125,9 @@ export async function ensureBroadcastSchema() {
       db().prepare("CREATE TABLE IF NOT EXISTS broadcast_lists (id text PRIMARY KEY NOT NULL, name text NOT NULL, created_at text NOT NULL, updated_at text NOT NULL)"),
       db().prepare(`CREATE TABLE IF NOT EXISTS broadcast_list_members (
         list_id text NOT NULL, phone text NOT NULL, name text NOT NULL DEFAULT '', created_at text NOT NULL, PRIMARY KEY(list_id, phone))`),
+      // Para achar o mesmo número em outras listas e em envios anteriores.
+      db().prepare("CREATE INDEX IF NOT EXISTS broadcast_list_members_phone ON broadcast_list_members(phone)"),
+      db().prepare("CREATE INDEX IF NOT EXISTS broadcast_recipients_phone ON broadcast_recipients(phone, state)"),
     ]);
     const columns = await db().prepare("PRAGMA table_info(broadcast_campaigns)").all<{ name: string }>();
     if (!columns.results.some(column => column.name === "instance")) await db().prepare("ALTER TABLE broadcast_campaigns ADD COLUMN instance text").run();
@@ -152,6 +155,43 @@ export async function listLists() {
 export async function listMembers(id: string) {
   await ensureBroadcastSchema();
   return (await db().prepare("SELECT phone,name,created_at FROM broadcast_list_members WHERE list_id=? ORDER BY created_at DESC, phone").bind(id).all<{ phone: string; name: string; created_at: string }>()).results;
+}
+
+/** Membros com o que mais se sabe de cada número: em quais outras listas está e em quantos envios já recebeu. */
+export async function listMembersDetailed(id: string) {
+  await ensureBroadcastSchema();
+  return (await db().prepare(`SELECT m.phone, m.name,
+      (SELECT group_concat(l.name, ' · ') FROM broadcast_list_members o JOIN broadcast_lists l ON l.id=o.list_id WHERE o.phone=m.phone AND o.list_id<>m.list_id) AS others,
+      (SELECT COUNT(DISTINCT r.campaign_id) FROM broadcast_recipients r WHERE r.phone=m.phone AND r.state IN ('sent','uncertain')) AS sent
+    FROM broadcast_list_members m WHERE m.list_id=? ORDER BY m.created_at DESC, m.phone`).bind(id).all<{ phone: string; name: string; others: string | null; sent: number }>()).results;
+}
+
+export type PhoneCheck = { inList: string[]; otherLists: Record<string, string[]>; sent: string[]; queued: string[]; optouts: string[] };
+
+/** Confere uma leva de números contra a lista escolhida, as outras listas, os envios anteriores e quem pediu para sair. */
+export async function checkPhones(phones: string[], listId?: string): Promise<PhoneCheck> {
+  await ensureBroadcastSchema();
+  const unique = [...new Set(phones)];
+  const result: PhoneCheck = { inList: [], otherLists: {}, sent: [], queued: [], optouts: [] };
+  // Em blocos para não passar do limite de tamanho de um parâmetro do D1.
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = JSON.stringify(unique.slice(i, i + 500));
+    const [members, sent, queued, optouts] = await db().batch([
+      db().prepare("SELECT m.phone, m.list_id, l.name FROM broadcast_list_members m JOIN broadcast_lists l ON l.id=m.list_id WHERE m.phone IN (SELECT value FROM json_each(?))").bind(chunk),
+      db().prepare("SELECT DISTINCT phone FROM broadcast_recipients WHERE state IN ('sent','uncertain') AND phone IN (SELECT value FROM json_each(?))").bind(chunk),
+      db().prepare(`SELECT DISTINCT r.phone FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
+        WHERE r.state IN ('pending','sending') AND c.state IN ('sending','paused') AND r.phone IN (SELECT value FROM json_each(?))`).bind(chunk),
+      db().prepare("SELECT phone FROM broadcast_optouts WHERE phone IN (SELECT value FROM json_each(?))").bind(chunk),
+    ]);
+    for (const row of members.results as { phone: string; list_id: string; name: string }[]) {
+      if (row.list_id === listId) result.inList.push(row.phone);
+      else (result.otherLists[row.phone] ??= []).push(row.name);
+    }
+    result.sent.push(...(sent.results as { phone: string }[]).map(r => r.phone));
+    result.queued.push(...(queued.results as { phone: string }[]).map(r => r.phone));
+    result.optouts.push(...(optouts.results as { phone: string }[]).map(r => r.phone));
+  }
+  return result;
 }
 
 export async function createList(name: string, contacts: BroadcastContact[]) {
@@ -219,18 +259,27 @@ export async function contactsFrom(listIds: string[], pasted: BroadcastContact[]
 
 // ---------- Envios ----------
 
-export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string) {
+/** Quem já recebeu convite ou está na fila de outro envio que ainda não terminou. */
+async function alreadyContacted(phones: string[]) {
+  const check = await checkPhones(phones);
+  return new Set([...check.sent, ...check.queued]);
+}
+
+export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string, skipContacted = false) {
   await ensureBroadcastSchema();
   const optouts = new Set((await db().prepare("SELECT phone FROM broadcast_optouts").all<{ phone: string }>()).results.map(r => r.phone));
-  const list = contacts.filter(c => !optouts.has(c.phone));
-  if (!list.length) throw new Error("Nenhum contato para enviar (todos estão na lista de quem não quer receber).");
+  const contacted = skipContacted ? await alreadyContacted(contacts.map(c => c.phone)) : new Set<string>();
+  const allowed = contacts.filter(c => !optouts.has(c.phone));
+  const list = allowed.filter(c => !contacted.has(c.phone));
+  if (!allowed.length) throw new Error("Nenhum contato para enviar (todos estão na lista de quem não quer receber).");
+  if (!list.length) throw new Error("Todos esses números já receberam convite ou estão na fila de outro envio.");
   const id = crypto.randomUUID(), now = new Date().toISOString();
   const statements = [db().prepare("INSERT INTO broadcast_campaigns (id,name,versions_json,footer,state,total,created_at,updated_at,next_send_at,instance) VALUES (?,?,?,?,'sending',?,?,?,?,?)")
     .bind(id, name, JSON.stringify(versions), footer ? 1 : 0, list.length, now, now, now, instance)];
   list.forEach((c, position) => statements.push(db().prepare("INSERT OR IGNORE INTO broadcast_recipients (id,campaign_id,position,phone,name) VALUES (?,?,?,?,?)")
     .bind(crypto.randomUUID(), id, position, c.phone, c.name)));
   for (let i = 0; i < statements.length; i += 90) await db().batch(statements.slice(i, i + 90));
-  return { id, total: list.length, skippedOptouts: contacts.length - list.length };
+  return { id, total: list.length, skippedOptouts: contacts.length - allowed.length, skippedContacted: allowed.length - list.length };
 }
 
 async function sentTodayBy(instance: string) {

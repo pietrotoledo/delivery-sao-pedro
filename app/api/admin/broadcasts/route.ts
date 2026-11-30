@@ -9,7 +9,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!await adminOnly(request) || !sameOrigin(request)) return json({ error: "Acesso restrito." }, 403);
-  const body = await request.json().catch(() => null) as { name?: unknown; list?: unknown; listIds?: unknown; versions?: unknown; footer?: unknown; instance?: unknown } | null;
+  const body = await request.json().catch(() => null) as { name?: unknown; list?: unknown; listIds?: unknown; versions?: unknown; footer?: unknown; instance?: unknown; skipContacted?: unknown } | null;
   const name = typeof body?.name === "string" ? body.name.trim().slice(0, 80) : "";
   const versions = Array.isArray(body?.versions) ? body.versions.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map(v => v.trim()) : [];
   const listIds = Array.isArray(body?.listIds) ? [...new Set(body.listIds.filter((id): id is string => typeof id === "string" && id.length <= 64))].slice(0, 20) : [];
@@ -24,6 +24,6 @@ export async function POST(request: Request) {
     const contacts = await contactsFrom(listIds, parseContactList(typeof body?.list === "string" ? body.list : "").contacts);
     if (!contacts.length) return json({ error: "Escolha uma lista ou cole pelo menos um telefone válido." }, 400);
     if (contacts.length > broadcastLimits.contacts) return json({ error: `Envie no máximo ${broadcastLimits.contacts} contatos por vez. Este envio tem ${contacts.length}.` }, 400);
-    return json(await createCampaign(name, versions, body?.footer !== false, contacts, instance));
+    return json(await createCampaign(name, versions, body?.footer !== false, contacts, instance, body?.skipContacted === true));
   } catch (error) { return json({ error: error instanceof Error ? error.message : "Não foi possível criar o envio." }, 400); }
 }

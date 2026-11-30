@@ -1,12 +1,12 @@
 import { adminOnly, json, sameOrigin } from "@/lib/store";
 import { parseContactList } from "@/lib/broadcast-text";
-import { addToList, deleteList, listLimits, listMembers, removeFromList, renameList } from "@/lib/broadcasts";
+import { addToList, deleteList, listLimits, listMembersDetailed, removeFromList, renameList } from "@/lib/broadcasts";
 
 type Context = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: Context) {
   if (!await adminOnly(request)) return json({ error: "Acesso restrito." }, 403);
-  return json({ members: await listMembers((await context.params).id) });
+  return json({ members: await listMembersDetailed((await context.params).id) });
 }
 
 export async function PATCH(request: Request, context: Context) {

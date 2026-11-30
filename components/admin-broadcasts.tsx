@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Ban, ListPlus, Pause, Play, Plus, QrCode, RefreshCw, Send, Smartphone, Trash2, Users, X } from "lucide-react";
+import { Ban, Pause, Play, Plus, QrCode, RefreshCw, Send, Smartphone, Trash2, Users, X } from "lucide-react";
 import { broadcastLimits, defaultBroadcastVersions, fillMessage, parseContactList } from "@/lib/broadcast-text";
+import BroadcastImport from "./broadcast-import";
 
 type Counts = Partial<Record<"pending" | "sending" | "sent" | "skipped" | "uncertain", number>>;
 type Campaign = { id: string; name: string; state: "sending" | "paused" | "done" | "cancelled"; total: number; created_at: string; next_send_at: string | null; last_error: string | null; versions: string[]; counts: Counts; instance: string };
@@ -11,7 +12,8 @@ type Data = { campaigns: Campaign[]; sentToday: Record<string, number>; optouts:
 type Recipient = { phone: string; name: string; state: string; sent_at: string | null; last_error: string | null };
 type WhatsappNumber = { name: string; state: string; number: string; profileName: string; store: boolean };
 type SavedList = { id: string; name: string; count: number; updated_at: string };
-type Member = { phone: string; name: string };
+type Member = { phone: string; name: string; others: string | null; sent: number };
+type SendCheck = { total: number; sent: string[]; queued: string[]; optouts: string[] };
 type Pairing = { name: string; qr: string; pairingCode: string; state: string };
 
 const stateNames: Record<Campaign["state"], string> = { sending: "Enviando", paused: "Pausado", done: "Concluído", cancelled: "Cancelado" };
@@ -48,10 +50,10 @@ export default function AdminBroadcasts() {
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   // Listas
   const [newListName, setNewListName] = useState("");
-  const [newListText, setNewListText] = useState("");
   const [openList, setOpenList] = useState<string | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
-  const [addText, setAddText] = useState("");
+  const [skipContacted, setSkipContacted] = useState(true);
+  const [sendCheck, setSendCheck] = useState<SendCheck | null>(null);
   // Números
   const [newNumberName, setNewNumberName] = useState("");
   const [pairPhone, setPairPhone] = useState("");
@@ -61,8 +63,11 @@ export default function AdminBroadcasts() {
   const blocked = useMemo(() => new Set(data?.optouts ?? []), [data]);
   const pastedSendable = parsed.contacts.filter(c => !blocked.has(c.phone));
   const fromLists = lists.filter(l => chosenLists.includes(l.id)).reduce((sum, l) => sum + l.count, 0);
-  // Estimativa: repetidos entre listas e números colados só somem quando o envio é criado.
-  const estimate = pastedSendable.length + fromLists;
+  // Conta exata vinda do servidor (sem repetidos entre listas); enquanto não chega, uma estimativa.
+  const contactedSet = useMemo(() => new Set([...(sendCheck?.sent ?? []), ...(sendCheck?.queued ?? [])]), [sendCheck]);
+  const optoutSet = useMemo(() => new Set(sendCheck?.optouts ?? []), [sendCheck]);
+  const contactedCount = [...contactedSet].filter(p => !optoutSet.has(p)).length;
+  const estimate = sendCheck ? sendCheck.total - optoutSet.size - (skipContacted ? contactedCount : 0) : pastedSendable.length + fromLists;
   const selectedNumber = numbers.find(n => n.name === instance);
 
   const load = useCallback(async () => setData(await request<Data>("/api/admin/broadcasts")), []);
@@ -80,6 +85,17 @@ export default function AdminBroadcasts() {
     loadNumbers().catch(failure => setNumbersError(failure.message));
   }, [load, loadLists, loadNumbers]);
   const sending = data?.campaigns.some(c => c.state === "sending");
+  const sendKey = JSON.stringify([chosenLists, list, data?.campaigns.length, lists.map(l => l.count)]);
+  useEffect(() => {
+    setSendCheck(null);
+    if (!chosenLists.length && !list.trim()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      request<SendCheck>("/api/admin/broadcasts/check", { method: "POST", body: JSON.stringify({ listIds: chosenLists, list }), signal: controller.signal }).then(setSendCheck).catch(() => {});
+    }, 450);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendKey]);
   useEffect(() => {
     if (!sending) return;
     const timer = window.setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 30_000);
@@ -99,8 +115,8 @@ export default function AdminBroadcasts() {
 
   async function run(key: string, action: () => Promise<string | void>, after: () => Promise<unknown> = load) {
     setBusy(key); setError(""); setNotice("");
-    try { const message = await action(); if (message) setNotice(message); await after(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : "Algo deu errado."); }
+    try { const message = await action(); if (message) setNotice(message); await after(); return true; }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Algo deu errado."); return false; }
     finally { setBusy(""); }
   }
 
@@ -108,9 +124,10 @@ export default function AdminBroadcasts() {
     const who = selectedNumber ? `${selectedNumber.profileName || selectedNumber.name}${selectedNumber.number ? ` (${prettyPhone(selectedNumber.number)})` : ""}` : instance;
     const storeWarning = selectedNumber?.store ? "\n\nAtenção: este é o número da loja, que manda os avisos de pedido." : "";
     if (!window.confirm(`Começar a enviar para cerca de ${plural(estimate, "pessoa", "pessoas")} pelo número ${who}? O envio vai devagar, ao longo de várias horas.${storeWarning}`)) return;
-    const result = await request<{ total: number }>("/api/admin/broadcasts", { method: "POST", body: JSON.stringify({ name, list, listIds: chosenLists, versions, footer, instance }) });
+    const result = await request<{ total: number; skippedContacted: number }>("/api/admin/broadcasts", { method: "POST", body: JSON.stringify({ name, list, listIds: chosenLists, versions, footer, instance, skipContacted }) });
     setList(""); setChosenLists([]);
-    return `Envio criado para ${plural(result.total, "pessoa", "pessoas")}. As primeiras mensagens saem nos próximos minutos.`;
+    const skipped = result.skippedContacted ? ` ${plural(result.skippedContacted, "número que já recebeu ficou", "números que já receberam ficaram")} de fora.` : "";
+    return `Envio criado para ${plural(result.total, "pessoa", "pessoas")}. As primeiras mensagens saem nos próximos minutos.${skipped}`;
   });
   const test = (message: string) => run("test", async () => {
     await request("/api/admin/broadcasts/test", { method: "POST", body: JSON.stringify({ phone: testPhone, message, footer, instance }) });
@@ -133,21 +150,20 @@ export default function AdminBroadcasts() {
   }
 
   // ----- Listas -----
-  const createList = () => run("list-new", async () => {
-    const result = await request<{ added: number }>("/api/admin/broadcasts/lists", { method: "POST", body: JSON.stringify({ name: newListName, list: newListText }) });
-    setNewListName(""); setNewListText("");
+  const createList = (text: string) => run("list-new", async () => {
+    const result = await request<{ added: number }>("/api/admin/broadcasts/lists", { method: "POST", body: JSON.stringify({ name: newListName, list: text }) });
+    setNewListName("");
     return `Lista criada com ${plural(result.added, "número", "números")}.`;
   }, loadLists);
   async function toggleList(id: string) {
     if (openList === id) { setOpenList(null); return; }
-    setOpenList(id); setMembers([]); setAddText("");
+    setOpenList(id); setMembers([]);
     try { setMembers((await request<{ members: Member[] }>(`/api/admin/broadcasts/lists/${id}`)).members); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Não foi possível abrir a lista."); }
   }
   const refreshMembers = async (id: string) => { setMembers((await request<{ members: Member[] }>(`/api/admin/broadcasts/lists/${id}`)).members); await loadLists(); };
-  const addMembers = (id: string) => run("list-add", async () => {
-    const result = await request<{ added: number }>(`/api/admin/broadcasts/lists/${id}`, { method: "PATCH", body: JSON.stringify({ action: "add", list: addText }) });
-    setAddText("");
+  const addMembers = (id: string, text: string) => run("list-add", async () => {
+    const result = await request<{ added: number }>(`/api/admin/broadcasts/lists/${id}`, { method: "PATCH", body: JSON.stringify({ action: "add", list: text }) });
     return result.added ? `${plural(result.added, "número entrou", "números entraram")} na lista.` : "Esses números já estavam na lista.";
   }, () => refreshMembers(id));
   const removeMember = (id: string, phone: string) => run("list-remove", async () => {
@@ -264,10 +280,10 @@ export default function AdminBroadcasts() {
           <button type="button" className="broadcast-icon-button danger" title="Apagar lista" disabled={Boolean(busy)} onClick={() => removeList(saved)}><Trash2 size={15} /></button>
         </div>
         {openList === saved.id && <div className="broadcast-saved-body">
-          <label className="broadcast-field">Acrescentar números (um por linha: Nome, telefone)<textarea rows={3} value={addText} onChange={e => setAddText(e.target.value)} placeholder={"Ana, (83) 99876-5432\n83988887777"} /></label>
-          <button type="button" className="broadcast-test" disabled={busy === "list-add" || !addText.trim()} onClick={() => addMembers(saved.id)}><ListPlus size={15} /> Acrescentar à lista</button>
+          <BroadcastImport listId={saved.id} busy={busy === "list-add"} label="Acrescentar números (um por linha: Nome, telefone)" submitLabel={n => n ? `Acrescentar ${plural(n, "número", "números")}` : "Acrescentar à lista"} onSubmit={text => addMembers(saved.id, text)} />
           <div className="broadcast-recipients">{members.length ? <table><tbody>{members.map(m => <tr key={m.phone}>
             <td>{m.name || "—"}</td><td>{prettyPhone(m.phone)}</td>
+            <td className="member-flags">{m.others && <span className="member-flag" title={`Também está em: ${m.others}`}>também em {m.others}</span>}{m.sent > 0 && <span className="member-flag is-sent">{m.sent === 1 ? "já recebeu" : `recebeu ${m.sent}×`}</span>}</td>
             <td><button type="button" title="Tirar da lista" onClick={() => removeMember(saved.id, m.phone)}><X size={14} /></button></td>
           </tr>)}</tbody></table> : <p>{saved.count ? "Carregando..." : "Lista vazia. Acrescente números acima."}</p>}</div>
         </div>}
@@ -275,9 +291,7 @@ export default function AdminBroadcasts() {
       <details className="broadcast-add-number" open={!lists.length}><summary><Plus size={15} /> Nova lista</summary>
         <div className="broadcast-add-number-body">
           <label className="broadcast-field">Nome da lista<input value={newListName} maxLength={60} onChange={e => setNewListName(e.target.value)} placeholder="ex.: EJC 2026" /></label>
-          <label className="broadcast-field">Números (um por linha: Nome, telefone)<textarea rows={4} value={newListText} onChange={e => setNewListText(e.target.value)} placeholder={"Maria Silva, (83) 99876-5432\nJoão, 83 98888-7777"} /></label>
-          {newListText.trim() && <p className="broadcast-parse"><b>{parseContactList(newListText).contacts.length}</b> números válidos</p>}
-          <button type="button" className="admin-primary" disabled={busy === "list-new" || !newListName.trim()} onClick={createList}><ListPlus size={16} /> Criar lista</button>
+          <BroadcastImport busy={busy === "list-new"} disabled={!newListName.trim()} label="Números (um por linha: Nome, telefone)" submitLabel={n => n ? `Criar lista com ${plural(n, "número", "números")}` : "Criar lista vazia"} onSubmit={createList} />
         </div>
       </details>
     </div>
@@ -301,9 +315,10 @@ export default function AdminBroadcasts() {
       <label className="broadcast-field">Números avulsos (opcional, um por linha: Nome, telefone)
         <textarea rows={4} value={list} onChange={e => setList(e.target.value)} placeholder={"Maria Silva, (83) 99876-5432\nJoão, 83 98888-7777"} />
       </label>
-      <p className="broadcast-parse">Cerca de <b>{estimate}</b> vão receber{chosenLists.length ? <> · {plural(chosenLists.length, "lista", "listas")}</> : null}
+      {sendCheck && contactedCount > 0 && <label className="broadcast-check broadcast-skip"><input type="checkbox" checked={skipContacted} onChange={e => setSkipContacted(e.target.checked)} /> Pular {plural(contactedCount, "número que já recebeu", "números que já receberam")} convite ou {contactedCount === 1 ? "está" : "estão"} na fila de outro envio</label>}
+      <p className="broadcast-parse">{sendCheck ? "" : "Cerca de "}<b>{estimate}</b> vão receber{sendCheck && sendCheck.total !== pastedSendable.length + fromLists && <> · repetidos entre listas já tirados</>}{chosenLists.length ? <> · {plural(chosenLists.length, "lista", "listas")}</> : null}
         {list.trim() && <> · {pastedSendable.length} avulsos</>}
-        {parsed.contacts.length !== pastedSendable.length && <> · {parsed.contacts.length - pastedSendable.length} pediram para não receber</>}
+        {(sendCheck ? optoutSet.size : parsed.contacts.length - pastedSendable.length) > 0 && <> · {sendCheck ? optoutSet.size : parsed.contacts.length - pastedSendable.length} pediram para não receber</>}
         {parsed.invalid.length > 0 && <> · <span className="warn">{plural(parsed.invalid.length, "linha", "linhas")} sem telefone válido</span></>}
         {estimate > broadcastLimits.contacts && <> · <span className="warn">máximo de {broadcastLimits.contacts} por envio</span></>}</p>
 
@@ -322,7 +337,7 @@ export default function AdminBroadcasts() {
       <label className="broadcast-field broadcast-test-phone">Seu WhatsApp para os testes<input inputMode="tel" value={testPhone} onChange={e => setTestPhone(e.target.value)} placeholder="(83) 99999-9999" /></label>
       <p className="broadcast-note">Use listas de pessoas que conhecem a ação, como grupos da paróquia e do EJC. A lista de clientes do site não pode ser usada para isso: a política de privacidade só permite mensagens sobre o próprio pedido.</p>
       <button type="button" className="admin-primary" disabled={busy === "start" || !estimate || estimate > broadcastLimits.contacts || !name.trim() || !versions.some(v => v.trim()) || selectedNumber?.state !== "open"} onClick={start}>
-        <Send size={17} /> {busy === "start" ? "Criando..." : `Começar envio para cerca de ${plural(estimate, "pessoa", "pessoas")}`}</button>
+        <Send size={17} /> {busy === "start" ? "Criando..." : `Começar envio para ${sendCheck ? "" : "cerca de "}${plural(estimate, "pessoa", "pessoas")}`}</button>
     </div>
 
     <div className="admin-panel broadcast-optouts">

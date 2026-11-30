@@ -11,11 +11,14 @@ export const broadcastLimits = { contacts: 500, versions: 3, messageLength: 1500
 export function normalizePhone(raw: string) {
   let digits = raw.replace(/\D/g, "").replace(/^0+/, "");
   if (digits.length === 10 || digits.length === 11) digits = `55${digits}`;
-  return /^55[1-9]\d{9,10}$/.test(digits) ? digits : null;
+  if (!/^55[1-9]\d{9,10}$/.test(digits)) return null;
+  // Celular salvo no formato antigo, sem o 9 da frente: (83) 9876-5432 é o mesmo WhatsApp que (83) 99876-5432.
+  if (digits.length === 12 && /[6-9]/.test(digits[4])) digits = `${digits.slice(0, 4)}9${digits.slice(4)}`;
+  return digits;
 }
 
 export function firstName(raw: string) {
-  const word = raw.trim().split(/\s+/)[0] ?? "";
+  const word = raw.trim().split(/[\s,;]+/)[0] ?? "";
   if (!/^[\p{L}'-]{2,30}$/u.test(word)) return "";
   return word[0].toLocaleUpperCase("pt-BR") + word.slice(1).toLocaleLowerCase("pt-BR");
 }
@@ -35,6 +38,95 @@ export function parseContactList(text: string): ParsedList {
     contacts.push({ phone, name: firstName(parts.find(part => part !== phonePart) ?? "") });
   }
   return { contacts, invalid, duplicates };
+}
+
+// ---------- Arquivos de contatos (.csv do Google Contatos, Excel, celular; .vcf) ----------
+
+/** Lê CSV com aspas. O separador (vírgula, ponto e vírgula ou tab) é o que mais aparece na primeira linha. */
+export function parseCsv(text: string) {
+  const firstLine = text.slice(0, text.search(/\r?\n|$/));
+  const counts = [",", ";", "\t"].map(sep => [sep, firstLine.split(sep).length] as const);
+  const sep = counts.sort((a, b) => b[1] - a[1])[0][0];
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && !cell) quoted = true;
+    else if (ch === sep) { row.push(cell.trim()); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell.trim()); cell = "";
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
+// Uma célula pode ter vários números ("83 99999-0000 ::: 83 3222-0000" no Google). Prefere o celular.
+function bestPhone(cells: string[]) {
+  const found = cells.flatMap(cell => cell.split(/:::|\s\/\s|\|/)).map(part => part.trim()).filter(part => part.replace(/\D/g, "").length >= 10)
+    .map(normalizePhone).filter((phone): phone is string => Boolean(phone));
+  return found.find(phone => phone.length === 13) ?? found[0] ?? null;
+}
+
+const phoneHeader = /phone|telefone|celular|fone|whats|mobile|n[uú]mero|contato/i;
+const notPhoneHeader = /label|type|tipo|r[oó]tulo/i;
+const firstNameHeader = /^(first name|given name|primeiro nome|nome pr[oó]prio)$/i;
+const nameHeader = /^(name|nome|display name|full name|nome completo|nome de exibi[cç][aã]o|contato)$/i;
+const lastNameHeader = /^(last name|family name|sobrenome)$/i;
+
+function fromRows(rows: string[][]): ParsedList {
+  const contacts: BroadcastContact[] = [], invalid: string[] = [], seen = new Set<string>();
+  let duplicates = 0;
+  const header = rows[0] ?? [];
+  const hasHeader = header.some(cell => phoneHeader.test(cell) || nameHeader.test(cell)) && !bestPhone(header);
+  const phoneCols = hasHeader ? header.flatMap((cell, i) => phoneHeader.test(cell) && !notPhoneHeader.test(cell) && !nameHeader.test(cell) ? [i] : []) : [];
+  // Colunas de nome em ordem de preferência: primeiro nome, nome completo, sobrenome.
+  const nameCols = hasHeader ? [firstNameHeader, nameHeader, lastNameHeader].flatMap(re => header.flatMap((cell, i) => re.test(cell.trim()) ? [i] : [])) : [];
+  for (const row of hasHeader ? rows.slice(1) : rows) {
+    const phone = bestPhone(phoneCols.length ? phoneCols.map(i => row[i] ?? "") : row);
+    if (!phone) { invalid.push(row.filter(Boolean).join(", ").slice(0, 60)); continue; }
+    if (seen.has(phone)) { duplicates++; continue; }
+    seen.add(phone);
+    const nameCell = nameCols.length ? nameCols.map(i => row[i] ?? "").find(Boolean) ?? "" : row.find(cell => cell && cell.replace(/\D/g, "").length < 6 && /\p{L}/u.test(cell)) ?? "";
+    contacts.push({ phone, name: firstName(nameCell) });
+  }
+  return { contacts, invalid, duplicates };
+}
+
+/** Cartões de contato (.vcf) exportados do celular: nome (FN ou N) e os telefones (TEL). */
+function parseVcf(text: string): ParsedList {
+  const unfolded = text.replace(/\r?\n[ \t]/g, "");
+  const rows: string[][] = [];
+  for (const card of unfolded.split(/BEGIN:VCARD/i).slice(1)) {
+    const lines = card.split(/\r?\n/);
+    const value = (line: string) => line.slice(line.indexOf(":") + 1).trim();
+    const fn = lines.find(line => /^FN[;:]/i.test(line));
+    const n = lines.find(line => /^N[;:]/i.test(line));
+    const name = fn ? value(fn) : n ? (value(n).split(";")[1] || value(n).split(";")[0]) : "";
+    const phones = lines.filter(line => /^(item\d+\.)?TEL[;:]/i.test(line)).map(value);
+    rows.push([name.replace(/\\,/g, " "), phones.join(" ::: ")]);
+  }
+  return fromRows(rows);
+}
+
+/** Lê um arquivo de contatos: .vcf, .csv ou texto colado (uma pessoa por linha). */
+export function parseContactFile(text: string, fileName = "") {
+  if (/\.vcf$/i.test(fileName) || /^\s*BEGIN:VCARD/i.test(text)) return parseVcf(text);
+  const rows = parseCsv(text.replace(/^﻿/, ""));
+  return fromRows(rows);
+}
+
+/** Linhas "Nome, telefone" para mandar ao servidor, que lê de novo com parseContactList. */
+export function contactsToText(contacts: BroadcastContact[]) {
+  return contacts.map(c => c.name ? `${c.name.replace(/[;,\t]/g, " ")}, ${c.phone}` : c.phone).join("\n");
 }
 
 /** Troca {nome} pelo primeiro nome. Sem nome, some junto com a vírgula: "Oi, {nome}!" vira "Oi!". */
