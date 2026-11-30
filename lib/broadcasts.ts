@@ -1,0 +1,367 @@
+import { env } from "cloudflare:workers";
+import { db } from "./store";
+import { messageFor, normalizePhone, type BroadcastContact } from "./broadcast-text";
+
+// Canal de transmissão: listas salvas de números e envios em ritmo lento, por qualquer número conectado
+// na Evolution. Cada número tem o próprio ritmo e teto diário. O número da loja (EVOLUTION_INSTANCE) dá
+// prioridade aos avisos de pedido: se houver aviso esperando, o convite espera a próxima rodada.
+export const broadcastPace = {
+  gapSeconds: [100, 240], burst: 10, longPauseSeconds: [15 * 60, 25 * 60],
+  hours: [9, 20], dailyMax: 60, perRun: 2, maxWaitInRunSeconds: 150, errorsToPause: 3,
+} as const;
+export const listLimits = { lists: 50, members: 2000, name: 60 } as const;
+
+export type Campaign = {
+  id: string; name: string; versions_json: string; footer: number; state: "sending" | "paused" | "done" | "cancelled";
+  total: number; created_at: string; updated_at: string; next_send_at: string | null; streak: number;
+  errors: number; last_error: string | null; instance: string | null;
+};
+type Recipient = { id: string; campaign_id: string; position: number; phone: string; name: string; state: string };
+export type WhatsappNumber = { name: string; state: string; number: string; profileName: string; store: boolean };
+
+// ---------- Evolution ----------
+
+function evolution() {
+  const base = env.EVOLUTION_API_URL?.trim().replace(/\/+$/, "");
+  const key = env.EVOLUTION_API_KEY?.trim();
+  if (!base || !key) return null;
+  // No ar só https (túnel). Rodando no PC, aceita a Evolution local em http://127.0.0.1.
+  try { const url = new URL(base); return url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)) ? { base, key } : null; } catch { return null; }
+}
+export const storeInstance = () => env.EVOLUTION_INSTANCE?.trim() || "";
+export const broadcastsEnabled = () => Boolean(evolution() && storeInstance());
+export const validInstanceName = (name: unknown): name is string => typeof name === "string" && /^[a-z0-9][a-z0-9_-]{1,39}$/i.test(name);
+
+async function call(path: string, init: { method?: string; body?: unknown } = {}) {
+  const config = evolution();
+  if (!config) throw new Error("A Evolution (WhatsApp) não está configurada no site.");
+  const response = await fetch(`${config.base}${path}`, {
+    method: init.method ?? (init.body ? "POST" : "GET"), headers: { "Content-Type": "application/json", apikey: config.key },
+    body: init.body ? JSON.stringify(init.body) : undefined, signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw Object.assign(new Error(`WhatsApp respondeu HTTP ${response.status}`), { status: response.status });
+  return response.json().catch(() => ({})) as Promise<unknown>;
+}
+const at = (instance: string) => encodeURIComponent(instance);
+
+/** Números (instâncias) cadastrados na Evolution, sem o token de cada um. */
+export async function listWhatsappNumbers(): Promise<WhatsappNumber[]> {
+  const result = await call("/instance/fetchInstances");
+  const rows = (Array.isArray(result) ? result : []) as Record<string, unknown>[];
+  return rows.map(row => {
+    const item = (row.instance ?? row) as Record<string, unknown>;
+    const name = String(item.name ?? item.instanceName ?? "");
+    const owner = String(item.ownerJid ?? item.owner ?? item.number ?? "").replace(/\D/g, "");
+    return { name, state: String(item.connectionStatus ?? item.status ?? "close"), number: owner, profileName: String(item.profileName ?? ""), store: name === storeInstance() };
+  }).filter(item => validInstanceName(item.name)).sort((a, b) => Number(b.store) - Number(a.store) || a.name.localeCompare(b.name));
+}
+
+function qrFrom(result: unknown) {
+  const data = (result ?? {}) as { base64?: string; pairingCode?: string; code?: string; qrcode?: { base64?: string; pairingCode?: string } };
+  const base64 = data.qrcode?.base64 ?? data.base64 ?? "";
+  return { qr: base64.startsWith("data:image/") ? base64 : "", pairingCode: data.qrcode?.pairingCode ?? data.pairingCode ?? "" };
+}
+
+/** Cria um número novo na Evolution e devolve o QR para ler no celular (ou o código de pareamento). */
+export async function createWhatsappNumber(name: string, phone: string | null) {
+  const existing = await listWhatsappNumbers();
+  if (existing.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new Error("Já existe um número com esse nome. Use Conectar nele.");
+  const result = await call("/instance/create", { body: { instanceName: name, integration: "WHATSAPP-BAILEYS", qrcode: true, ...(phone ? { number: phone } : {}) } });
+  const code = qrFrom(result);
+  return code.qr || code.pairingCode ? code : connectWhatsappNumber(name, phone);
+}
+
+/** QR novo para conectar (ou reconectar) um número já criado. */
+export async function connectWhatsappNumber(name: string, phone: string | null) {
+  return qrFrom(await call(`/instance/connect/${at(name)}${phone ? `?number=${phone}` : ""}`));
+}
+
+export async function whatsappState(name: string) {
+  try { return ((await call(`/instance/connectionState/${at(name)}`)) as { instance?: { state?: string } }).instance?.state ?? "close"; }
+  catch { return "close"; }
+}
+
+/** Desconecta e apaga um número da Evolution. O número da loja nunca sai por aqui. */
+export async function removeWhatsappNumber(name: string) {
+  if (name === storeInstance()) throw new Error("O número da loja manda os avisos de pedido e não pode ser removido por aqui.");
+  await ensureBroadcastSchema();
+  const active = await db().prepare("SELECT COUNT(*) AS n FROM broadcast_campaigns WHERE instance=? AND state IN ('sending','paused')").bind(name).first<{ n: number }>();
+  if (active?.n) throw new Error("Há envios em andamento por esse número. Cancele ou conclua antes de remover.");
+  await call(`/instance/logout/${at(name)}`, { method: "DELETE" }).catch(() => null);
+  await call(`/instance/delete/${at(name)}`, { method: "DELETE" });
+}
+
+async function hasWhatsapp(instance: string, phone: string) {
+  const result = await call(`/chat/whatsappNumbers/${at(instance)}`, { body: { numbers: [phone] } });
+  return Array.isArray(result) && result.some(r => (r as { exists?: boolean }).exists === true);
+}
+
+async function sendText(instance: string, phone: string, text: string) {
+  const result = await call(`/message/sendText/${at(instance)}`, { body: { number: phone, text, delay: 3_000 + Math.floor(Math.random() * 4_000) } }) as { key?: { id?: string } };
+  if (!result.key?.id) throw new Error("O WhatsApp não confirmou o envio.");
+}
+
+export async function sendBroadcastTest(instance: string, phone: string, text: string) {
+  if (await whatsappState(instance) !== "open") throw new Error("Esse número está desconectado agora. Conecte pelo QR antes de testar.");
+  await sendText(instance, phone, text);
+}
+
+// ---------- Banco ----------
+
+let ready: Promise<void> | undefined;
+export async function ensureBroadcastSchema() {
+  ready ??= (async () => {
+    await db().batch([
+      db().prepare(`CREATE TABLE IF NOT EXISTS broadcast_campaigns (
+        id text PRIMARY KEY NOT NULL, name text NOT NULL, versions_json text NOT NULL, footer integer NOT NULL DEFAULT 1,
+        state text NOT NULL, total integer NOT NULL, created_at text NOT NULL, updated_at text NOT NULL,
+        next_send_at text, streak integer NOT NULL DEFAULT 0, errors integer NOT NULL DEFAULT 0, last_error text)`),
+      db().prepare(`CREATE TABLE IF NOT EXISTS broadcast_recipients (
+        id text PRIMARY KEY NOT NULL, campaign_id text NOT NULL, position integer NOT NULL, phone text NOT NULL,
+        name text NOT NULL DEFAULT '', state text NOT NULL DEFAULT 'pending', sent_at text, last_error text,
+        UNIQUE(campaign_id, phone))`),
+      db().prepare("CREATE INDEX IF NOT EXISTS broadcast_recipients_queue ON broadcast_recipients(campaign_id, state, position)"),
+      db().prepare("CREATE TABLE IF NOT EXISTS broadcast_optouts (phone text PRIMARY KEY NOT NULL, created_at text NOT NULL)"),
+      db().prepare("CREATE TABLE IF NOT EXISTS broadcast_lists (id text PRIMARY KEY NOT NULL, name text NOT NULL, created_at text NOT NULL, updated_at text NOT NULL)"),
+      db().prepare(`CREATE TABLE IF NOT EXISTS broadcast_list_members (
+        list_id text NOT NULL, phone text NOT NULL, name text NOT NULL DEFAULT '', created_at text NOT NULL, PRIMARY KEY(list_id, phone))`),
+    ]);
+    const columns = await db().prepare("PRAGMA table_info(broadcast_campaigns)").all<{ name: string }>();
+    if (!columns.results.some(column => column.name === "instance")) await db().prepare("ALTER TABLE broadcast_campaigns ADD COLUMN instance text").run();
+  })().catch(error => { ready = undefined; throw error; });
+  await ready;
+}
+
+const rand = ([min, max]: readonly [number, number]) => min + Math.random() * (max - min);
+const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+// João Pessoa não tem horário de verão: UTC-3 o ano todo.
+function localNow() { const d = new Date(Date.now() - 3 * 3600_000); return { hour: d.getUTCHours(), dayStart: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 3)).toISOString() }; }
+// Envios antigos (de antes da escolha de número) saíram pelo número da loja.
+const instanceOf = "COALESCE(c.instance, ?)";
+
+// ---------- Listas de transmissão ----------
+
+export async function listLists() {
+  await ensureBroadcastSchema();
+  return (await db().prepare(`SELECT l.id,l.name,l.updated_at,(SELECT COUNT(*) FROM broadcast_list_members m WHERE m.list_id=l.id) AS count
+    FROM broadcast_lists l ORDER BY l.updated_at DESC`).all<{ id: string; name: string; updated_at: string; count: number }>()).results;
+}
+
+export async function listMembers(id: string) {
+  await ensureBroadcastSchema();
+  return (await db().prepare("SELECT phone,name,created_at FROM broadcast_list_members WHERE list_id=? ORDER BY created_at DESC, phone").bind(id).all<{ phone: string; name: string; created_at: string }>()).results;
+}
+
+export async function createList(name: string, contacts: BroadcastContact[]) {
+  await ensureBroadcastSchema();
+  const total = await db().prepare("SELECT COUNT(*) AS n FROM broadcast_lists").first<{ n: number }>();
+  if ((total?.n ?? 0) >= listLimits.lists) throw new Error(`Dá para ter até ${listLimits.lists} listas. Apague uma que não usa mais.`);
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  await db().prepare("INSERT INTO broadcast_lists (id,name,created_at,updated_at) VALUES (?,?,?,?)").bind(id, name, now, now).run();
+  const added = contacts.length ? await addToList(id, contacts) : 0;
+  return { id, added };
+}
+
+/** Acrescenta números à lista. Número repetido não entra de novo; se vier com nome e a lista não tinha, o nome é guardado. */
+export async function addToList(id: string, contacts: BroadcastContact[]) {
+  await ensureBroadcastSchema();
+  const list = await db().prepare("SELECT (SELECT COUNT(*) FROM broadcast_list_members WHERE list_id=?) AS n, (SELECT 1 FROM broadcast_lists WHERE id=?) AS hit").bind(id, id).first<{ n: number; hit: number | null }>();
+  if (!list?.hit) throw new Error("Lista não encontrada.");
+  if (list.n + contacts.length > listLimits.members) throw new Error(`Cada lista guarda até ${listLimits.members} números. Esta já tem ${list.n}.`);
+  const now = new Date().toISOString();
+  const statements = contacts.map(contact => db().prepare(`INSERT INTO broadcast_list_members (list_id,phone,name,created_at) VALUES (?,?,?,?)
+    ON CONFLICT(list_id,phone) DO UPDATE SET name=CASE WHEN broadcast_list_members.name='' THEN excluded.name ELSE broadcast_list_members.name END`).bind(id, contact.phone, contact.name, now));
+  const before = list.n;
+  for (let i = 0; i < statements.length; i += 90) await db().batch(statements.slice(i, i + 90));
+  await db().prepare("UPDATE broadcast_lists SET updated_at=? WHERE id=?").bind(now, id).run();
+  const after = await db().prepare("SELECT COUNT(*) AS n FROM broadcast_list_members WHERE list_id=?").bind(id).first<{ n: number }>();
+  return (after?.n ?? before) - before;
+}
+
+export async function removeFromList(id: string, phones: string[]) {
+  await ensureBroadcastSchema();
+  const valid = phones.map(normalizePhone).filter((p): p is string => Boolean(p));
+  if (!valid.length) return 0;
+  await db().batch(valid.map(phone => db().prepare("DELETE FROM broadcast_list_members WHERE list_id=? AND phone=?").bind(id, phone)));
+  await db().prepare("UPDATE broadcast_lists SET updated_at=? WHERE id=?").bind(new Date().toISOString(), id).run();
+  return valid.length;
+}
+
+export async function renameList(id: string, name: string) {
+  await ensureBroadcastSchema();
+  return (await db().prepare("UPDATE broadcast_lists SET name=?,updated_at=? WHERE id=?").bind(name, new Date().toISOString(), id).run()).meta.changes > 0;
+}
+
+export async function deleteList(id: string) {
+  await ensureBroadcastSchema();
+  const [, result] = await db().batch([
+    db().prepare("DELETE FROM broadcast_list_members WHERE list_id=?").bind(id),
+    db().prepare("DELETE FROM broadcast_lists WHERE id=?").bind(id),
+  ]);
+  return result.meta.changes > 0;
+}
+
+/** Junta os números das listas escolhidas com os colados, sem repetir ninguém. */
+export async function contactsFrom(listIds: string[], pasted: BroadcastContact[]) {
+  await ensureBroadcastSchema();
+  const byPhone = new Map(pasted.map(contact => [contact.phone, contact]));
+  for (const id of listIds) {
+    for (const member of await listMembers(id)) {
+      const current = byPhone.get(member.phone);
+      if (!current) byPhone.set(member.phone, { phone: member.phone, name: member.name });
+      else if (!current.name && member.name) current.name = member.name;
+    }
+  }
+  return [...byPhone.values()];
+}
+
+// ---------- Envios ----------
+
+export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string) {
+  await ensureBroadcastSchema();
+  const optouts = new Set((await db().prepare("SELECT phone FROM broadcast_optouts").all<{ phone: string }>()).results.map(r => r.phone));
+  const list = contacts.filter(c => !optouts.has(c.phone));
+  if (!list.length) throw new Error("Nenhum contato para enviar (todos estão na lista de quem não quer receber).");
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  const statements = [db().prepare("INSERT INTO broadcast_campaigns (id,name,versions_json,footer,state,total,created_at,updated_at,next_send_at,instance) VALUES (?,?,?,?,'sending',?,?,?,?,?)")
+    .bind(id, name, JSON.stringify(versions), footer ? 1 : 0, list.length, now, now, now, instance)];
+  list.forEach((c, position) => statements.push(db().prepare("INSERT OR IGNORE INTO broadcast_recipients (id,campaign_id,position,phone,name) VALUES (?,?,?,?,?)")
+    .bind(crypto.randomUUID(), id, position, c.phone, c.name)));
+  for (let i = 0; i < statements.length; i += 90) await db().batch(statements.slice(i, i + 90));
+  return { id, total: list.length, skippedOptouts: contacts.length - list.length };
+}
+
+async function sentTodayBy(instance: string) {
+  const { dayStart } = localNow();
+  return (await db().prepare(`SELECT COUNT(*) AS n FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
+    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? AND ${instanceOf}=?`).bind(dayStart, storeInstance(), instance).first<{ n: number }>())?.n ?? 0;
+}
+
+export async function listCampaigns() {
+  await ensureBroadcastSchema();
+  const campaigns = (await db().prepare("SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT 20").all<Campaign>()).results;
+  const counts = (await db().prepare("SELECT campaign_id,state,COUNT(*) AS n FROM broadcast_recipients GROUP BY campaign_id,state").all<{ campaign_id: string; state: string; n: number }>()).results;
+  const { dayStart } = localNow();
+  const today = (await db().prepare(`SELECT ${instanceOf} AS instance, COUNT(*) AS n FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
+    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? GROUP BY 1`).bind(storeInstance(), dayStart).all<{ instance: string; n: number }>()).results;
+  const optouts = (await db().prepare("SELECT phone FROM broadcast_optouts ORDER BY created_at DESC").all<{ phone: string }>()).results.map(r => r.phone);
+  return {
+    campaigns: campaigns.map(c => ({ ...c, instance: c.instance ?? storeInstance(), versions: JSON.parse(c.versions_json) as string[], counts: Object.fromEntries(counts.filter(r => r.campaign_id === c.id).map(r => [r.state, r.n])) })),
+    sentToday: Object.fromEntries(today.map(row => [row.instance, row.n])), optouts, pace: broadcastPace, enabled: broadcastsEnabled(), storeInstance: storeInstance(),
+  };
+}
+
+export async function recipientsOf(id: string) {
+  await ensureBroadcastSchema();
+  return (await db().prepare("SELECT phone,name,state,sent_at,last_error FROM broadcast_recipients WHERE campaign_id=? ORDER BY position").bind(id).all()).results;
+}
+
+export async function setCampaignState(id: string, action: "pause" | "resume" | "cancel") {
+  await ensureBroadcastSchema();
+  const now = new Date().toISOString();
+  const query = action === "pause" ? "UPDATE broadcast_campaigns SET state='paused',updated_at=? WHERE id=? AND state='sending'"
+    : action === "resume" ? "UPDATE broadcast_campaigns SET state='sending',errors=0,last_error=NULL,next_send_at=?,updated_at=? WHERE id=? AND state='paused'"
+    : "UPDATE broadcast_campaigns SET state='cancelled',updated_at=? WHERE id=? AND state IN ('sending','paused')";
+  const result = await (action === "resume" ? db().prepare(query).bind(now, now, id) : db().prepare(query).bind(now, id)).run();
+  return result.meta.changes > 0;
+}
+
+export async function setOptouts(phones: string[], remove = false) {
+  await ensureBroadcastSchema();
+  const now = new Date().toISOString();
+  const valid = phones.map(normalizePhone).filter((p): p is string => Boolean(p));
+  if (!valid.length) return 0;
+  await db().batch(valid.map(phone => remove ? db().prepare("DELETE FROM broadcast_optouts WHERE phone=?").bind(phone)
+    : db().prepare("INSERT OR IGNORE INTO broadcast_optouts (phone,created_at) VALUES (?,?)").bind(phone, now)));
+  if (!remove) await db().batch(valid.map(phone => db().prepare("UPDATE broadcast_recipients SET state='skipped',last_error='Pediu para não receber' WHERE phone=? AND state='pending'").bind(phone)));
+  return valid.length;
+}
+
+/** Uma rodada do cron: cada número com envio em andamento manda até 2 convites, ao mesmo tempo que os outros números. */
+export async function processBroadcasts() {
+  if (!broadcastsEnabled()) return;
+  await ensureBroadcastSchema();
+  const { hour } = localNow();
+  if (hour < broadcastPace.hours[0] || hour >= broadcastPace.hours[1]) return;
+  const instances = (await db().prepare(`SELECT DISTINCT ${instanceOf} AS instance FROM broadcast_campaigns c WHERE c.state='sending'`).bind(storeInstance()).all<{ instance: string }>()).results.map(row => row.instance);
+  await Promise.all(instances.map(instance => processInstance(instance).catch(error => console.error(`Falha nos convites de ${instance}`, error))));
+}
+
+async function processInstance(instance: string) {
+  const isStore = instance === storeInstance();
+  let waited = false;
+  for (let round = 0; round < broadcastPace.perRun; round++) {
+    const campaign = await db().prepare(`SELECT c.* FROM broadcast_campaigns c WHERE c.state='sending' AND ${instanceOf}=? ORDER BY c.created_at LIMIT 1`).bind(storeInstance(), instance).first<Campaign>();
+    if (!campaign) return;
+    if (await sentTodayBy(instance) >= broadcastPace.dailyMax) return;
+
+    const due = campaign.next_send_at ? Date.parse(campaign.next_send_at) - Date.now() : 0;
+    if (due > 0) {
+      if (waited || due > broadcastPace.maxWaitInRunSeconds * 1000) return;
+      waited = true; await pause(due);
+    }
+    if (isStore) {
+      // Avisos de pedido primeiro; e um respiro de 1 minuto depois de qualquer aviso enviado.
+      const busy = await db().prepare(`SELECT
+          (SELECT COUNT(*) FROM order_notifications WHERE state IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) AS waiting,
+          (SELECT COUNT(*) FROM order_notifications WHERE accepted_at>?) AS recent`)
+        .bind(new Date().toISOString(), new Date(Date.now() - 60_000).toISOString()).first<{ waiting: number; recent: number }>().catch(() => null);
+      if (busy && (busy.waiting > 0 || busy.recent > 0)) return;
+    }
+    if (await whatsappState(instance) !== "open") {
+      await db().prepare("UPDATE broadcast_campaigns SET last_error=?,updated_at=? WHERE id=?").bind(`O número "${instance}" está desconectado; o envio continua quando reconectar.`, new Date().toISOString(), campaign.id).run();
+      return;
+    }
+
+    // Reserva a vez desta campanha antes de enviar, para duas rodadas do cron não mandarem juntas.
+    const now = new Date().toISOString();
+    const nextStreak = campaign.streak + 1;
+    const gap = nextStreak % broadcastPace.burst === 0 ? rand(broadcastPace.longPauseSeconds) : rand(broadcastPace.gapSeconds);
+    const slot = await db().prepare("UPDATE broadcast_campaigns SET next_send_at=?,updated_at=? WHERE id=? AND state='sending' AND (next_send_at IS NULL OR next_send_at<=?)")
+      .bind(later(gap), now, campaign.id, now).run();
+    if (!slot.meta.changes) return;
+
+    const recipient = await db().prepare("SELECT * FROM broadcast_recipients WHERE campaign_id=? AND state='pending' ORDER BY position LIMIT 1").bind(campaign.id).first<Recipient>();
+    if (!recipient) {
+      await db().prepare("UPDATE broadcast_campaigns SET state='done',updated_at=? WHERE id=?").bind(now, campaign.id).run();
+      continue;
+    }
+    const claim = await db().prepare("UPDATE broadcast_recipients SET state='sending' WHERE id=? AND state='pending'").bind(recipient.id).run();
+    if (!claim.meta.changes) continue;
+    const mark = (state: string, error: string | null) => db().prepare("UPDATE broadcast_recipients SET state=?,last_error=?,sent_at=? WHERE id=?")
+      .bind(state, error, state === "sent" || state === "uncertain" ? new Date().toISOString() : null, recipient.id).run();
+
+    const optedOut = await db().prepare("SELECT 1 FROM broadcast_optouts WHERE phone=?").bind(recipient.phone).first();
+    if (optedOut) { await mark("skipped", "Pediu para não receber"); await releaseSlot(campaign.id); continue; }
+
+    let submitted = false;
+    try {
+      if (!await hasWhatsapp(instance, recipient.phone)) { await mark("skipped", "Número sem WhatsApp"); await releaseSlot(campaign.id); continue; }
+      const versions = JSON.parse(campaign.versions_json) as string[];
+      submitted = true;
+      await sendText(instance, recipient.phone, messageFor(versions, recipient.position, recipient.name, campaign.footer === 1));
+      await mark("sent", null);
+      await db().prepare("UPDATE broadcast_campaigns SET streak=?,errors=0,last_error=NULL WHERE id=?").bind(nextStreak, campaign.id).run();
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      const detail = error instanceof Error ? error.message : "Falha no envio";
+      // Se a mensagem pode ter saído, não reenviamos para não mandar duas vezes para a mesma pessoa.
+      const uncertain = submitted && !(status && status >= 400 && status < 500);
+      await mark(uncertain ? "uncertain" : "pending", (uncertain ? "Confira no WhatsApp se chegou. " : "") + detail.slice(0, 200));
+      const errors = campaign.errors + 1;
+      const stop = errors >= broadcastPace.errorsToPause;
+      await db().prepare(`UPDATE broadcast_campaigns SET errors=?,last_error=?,updated_at=?${stop ? ",state='paused'" : ""} WHERE id=?`)
+        .bind(errors, stop ? `Pausado depois de ${errors} erros seguidos: ${detail}`.slice(0, 300) : detail.slice(0, 300), new Date().toISOString(), campaign.id).run();
+      return;
+    }
+    const left = await db().prepare("SELECT COUNT(*) AS n FROM broadcast_recipients WHERE campaign_id=? AND state='pending'").bind(campaign.id).first<{ n: number }>();
+    if (!left?.n) await db().prepare("UPDATE broadcast_campaigns SET state='done',updated_at=? WHERE id=?").bind(new Date().toISOString(), campaign.id).run();
+  }
+}
+
+// Quem foi pulado não recebeu nada: a vez volta a ficar livre para o próximo.
+function releaseSlot(id: string) {
+  return db().prepare("UPDATE broadcast_campaigns SET next_send_at=? WHERE id=?").bind(new Date().toISOString(), id).run();
+}

@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, PackageCheck, Printer, RefreshCw, Search, ShoppingBag, Truck, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, FileBarChart, LayoutDashboard, List, LogOut, PackageCheck, Printer, RefreshCw, Search, Send, ShoppingBag, Truck, Undo2 } from "lucide-react";
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { eventLocation } from "@/lib/event-location";
 import { addressWithNeighborhood } from "@/lib/delivery-links";
 import { requestJson, singleFlight } from "@/lib/client-request";
+import { formatBrazilianMobile } from "@/lib/phone";
 import BrandAvatar from "./brand-avatar";
 import AdminProducts from "./admin-products";
 import AdminContacts from "./admin-contacts";
+import AdminBroadcasts from "./admin-broadcasts";
 import DeliveryDashboard from "./delivery-dashboard";
 import useDeliverySync from "./use-delivery-sync";
 import { startVisiblePolling } from "@/lib/visible-polling";
@@ -52,6 +54,12 @@ const names: Record<string, string> = {
 const closedStatuses = new Set(["completed", "refunded"]);
 const normalizeName = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim().replace(/\s+/g, " ");
 
+// Telefone salvo como 5583999000019 aparece como (83) 99900-0019.
+function displayPhone(phone: string) {
+  const digits = phone.replace(/\D/g, "");
+  return formatBrazilianMobile(digits.length === 13 && digits.startsWith("55") ? digits.slice(2) : phone);
+}
+
 function whatsappHref(phone: string) {
   if (!/^\+?[\d\s().-]+$/.test(phone.trim()) || (phone.trim().startsWith("+") && !phone.trim().startsWith("+55"))) return null;
   const digits = phone.replace(/\D/g, "");
@@ -68,7 +76,7 @@ function itemsText(order: { items_json: string }) {
   return products.flatMap(item => orderItemLabels({ ...item, name: item.name || names[item.id] || item.id })).join(" · ");
 }
 
-export default function AdminDashboard({ view = "orders" }: { view?: "orders" | "products" | "contacts" | "deliveries" }) {
+export default function AdminDashboard({ view = "orders" }: { view?: "orders" | "products" | "contacts" | "broadcasts" | "deliveries" }) {
   const [data, setData] = useState<AdminData | null>(null);
   const [capacity, setCapacity] = useState(100);
   const [loading, setLoading] = useState(true);
@@ -275,23 +283,35 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
     finally { setLoginBusy(false); }
   }
 
+  async function logout() {
+    if (!window.confirm("Sair do painel neste aparelho? Para entrar de novo será preciso digitar a senha.")) return;
+    try {
+      const { response } = await requestJson<{ ok?: boolean }>("/api/admin/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      setData(null);
+      setRestricted(true);
+      setError("");
+    } catch { setError("Não foi possível sair agora. Tente de novo."); }
+  }
+
   return <div className="admin-shell">
     <aside className="admin-side">
       {/* Full page navigation keeps the staff sections reliable across runtimes. */}
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a className="brand" href="/"><BrandAvatar /><span>BLUECKYARDIGANS</span></a>
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <nav className="side-nav" aria-label="Painel"><a className={view === "orders" ? "active" : ""} href="/admin" aria-current={view === "orders" ? "page" : undefined}><LayoutDashboard size={18} /> Pedidos</a><a className={view === "products" ? "active" : ""} href="/admin/produtos" aria-current={view === "products" ? "page" : undefined}><ShoppingBag size={18} /> Produtos</a><a className={view === "contacts" ? "active" : ""} href="/admin/contatos" aria-current={view === "contacts" ? "page" : undefined}><ContactRound size={18} /> Contatos</a><a className={view === "deliveries" ? "active" : ""} href="/admin/entregas" aria-current={view === "deliveries" ? "page" : undefined}><Truck size={18} /> Entregas</a><a href="/"><ArrowUpRight size={18} /> Ver loja</a></nav>
+      <nav className="side-nav" aria-label="Painel"><a className={view === "orders" ? "active" : ""} href="/admin" aria-current={view === "orders" ? "page" : undefined}><LayoutDashboard size={18} /> Pedidos</a><a className={view === "products" ? "active" : ""} href="/admin/produtos" aria-current={view === "products" ? "page" : undefined}><ShoppingBag size={18} /> Produtos</a><a className={view === "contacts" ? "active" : ""} href="/admin/contatos" aria-current={view === "contacts" ? "page" : undefined}><ContactRound size={18} /> Contatos</a><a className={view === "broadcasts" ? "active" : ""} href="/admin/convites" aria-current={view === "broadcasts" ? "page" : undefined}><Send size={18} /> Convites</a><a className={view === "deliveries" ? "active" : ""} href="/admin/entregas" aria-current={view === "deliveries" ? "page" : undefined}><Truck size={18} /> Entregas</a><a href="/"><ArrowUpRight size={18} /> Ver loja</a></nav>
       <p className="side-foot">Equipe · {data?.settings.currentDay ? dayLabel(data.settings.currentDay, "short") : "Noite do Hambúrguer"}</p>
+      {data && <button type="button" className="side-logout" onClick={logout}><LogOut size={17} /> Sair do painel</button>}
     </aside>
     <main className="admin-main">
       <header className="admin-head">
-        <div><p className="section-kicker">Painel da equipe</p><h1>{view === "products" ? "Cardápio" : view === "contacts" ? "Contatos" : view === "deliveries" ? "Rotas e entregadores" : "Controle da noite"}</h1><p>{view === "products" ? "Gerencie os produtos que aparecem na loja." : view === "contacts" ? "Dados dos clientes e links de pagamento de cada pedido." : view === "deliveries" ? "Distribua as rotas entre os entregadores. As alterações são sincronizadas com os celulares da equipe." : "Pedidos e pagamentos com atualização automática."}</p></div>
+        <div><p className="section-kicker">Painel da equipe</p><h1>{view === "products" ? "Cardápio" : view === "contacts" ? "Contatos" : view === "broadcasts" ? "Convites" : view === "deliveries" ? "Rotas e entregadores" : "Controle da noite"}</h1><p>{view === "products" ? "Gerencie os produtos que aparecem na loja." : view === "contacts" ? "Dados dos clientes e links de pagamento de cada pedido." : view === "broadcasts" ? "Convide pessoas pelo WhatsApp, devagar e sem precisar ficar com o painel aberto." : view === "deliveries" ? "Distribua as rotas entre os entregadores. As alterações são sincronizadas com os celulares da equipe." : "Pedidos e pagamentos com atualização automática."}</p></div>
         {data && view === "orders" ? <AdminDays days={data.days?.length ? data.days : [{ day: currentDay, orders: data.orders.length }]} currentDay={currentDay} viewingDay={viewingDay} defaultCapacity={data.settings.capacity} onView={chooseDay} onStart={startSelling} onAdd={addDay} onRemove={removeDay} onEdit={editDay} />
-          : <Image className="admin-head-pablo" src={view === "products" ? "/pablo/pablo-olhando.webp" : view === "contacts" ? "/pablo/pablo-em-pe.webp" : "/pablo/pablo-correndo.webp"} width={300} height={400} sizes="96px" alt="" priority />}
+          : <Image className="admin-head-pablo" src={view === "products" ? "/pablo/pablo-olhando.webp" : view === "contacts" ? "/pablo/pablo-em-pe.webp" : view === "broadcasts" ? "/pablo/pablo-acenando.webp" : "/pablo/pablo-correndo.webp"} width={300} height={400} sizes="96px" alt="" priority />}
         <Link href="/" target="_blank" rel="noreferrer">Abrir loja <ArrowUpRight size={16} /></Link>
       </header>
-      <nav className="admin-tabs" aria-label="Seções do painel"><a href="/admin" className={view === "orders" ? "active" : ""} aria-current={view === "orders" ? "page" : undefined}>Pedidos</a><a href="/admin/produtos" className={view === "products" ? "active" : ""} aria-current={view === "products" ? "page" : undefined}>Produtos</a><a href="/admin/contatos" className={view === "contacts" ? "active" : ""} aria-current={view === "contacts" ? "page" : undefined}>Contatos</a><a href="/admin/entregas" className={view === "deliveries" ? "active" : ""} aria-current={view === "deliveries" ? "page" : undefined}>Entregas</a><Link href="/">Ver loja</Link></nav>
+      <nav className="admin-tabs" aria-label="Seções do painel"><a href="/admin" className={view === "orders" ? "active" : ""} aria-current={view === "orders" ? "page" : undefined}>Pedidos</a><a href="/admin/produtos" className={view === "products" ? "active" : ""} aria-current={view === "products" ? "page" : undefined}>Produtos</a><a href="/admin/contatos" className={view === "contacts" ? "active" : ""} aria-current={view === "contacts" ? "page" : undefined}>Contatos</a><a href="/admin/convites" className={view === "broadcasts" ? "active" : ""} aria-current={view === "broadcasts" ? "page" : undefined}>Convites</a><a href="/admin/entregas" className={view === "deliveries" ? "active" : ""} aria-current={view === "deliveries" ? "page" : undefined}>Entregas</a><Link href="/">Ver loja</Link>{data && <button type="button" className="tab-logout" onClick={logout}><LogOut size={15} /> Sair</button>}</nav>
       {error && <div className="admin-alert" role="alert">{error}</div>}
       {loading && <div className="admin-panel" role="status">Carregando painel...</div>}
       {!loading && !data && !restricted && <div className="admin-panel"><p>Não foi possível carregar o painel.</p><button type="button" className="mini-button" onClick={retryLoad}>Tentar novamente</button></div>}
@@ -303,6 +323,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
       </form>}
       {data && view === "products" && <AdminProducts />}
       {data && view === "contacts" && <AdminContacts demo={data.demo} />}
+      {data && view === "broadcasts" && <AdminBroadcasts />}
       {data && view === "deliveries" && <DeliveryDashboard embedded />}
       {data && view === "orders" && <>
         <section className="admin-hero" aria-label="Faturamento">
@@ -389,7 +410,7 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
               const busy = busyOrderId === order.id;
               const whatsapp = whatsappHref(order.phone);
               return <article className="admin-order" key={order.id}>
-                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><WhatsAppIcon size={15} /><span>WhatsApp</span></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {order.phone}{order.email ? ` · ${order.email}` : ""}</small></div><span className="admin-order-pills">{order.paid_at && order.status !== "refunded" && <span className={`print-pill${order.printed_at ? " is-printed" : ""}`} title={order.printed_at ? `Impressa ${order.print_count ?? 1}× · última às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Nota ainda não impressa"}><Printer size={12} aria-hidden="true" /> {order.printed_at ? `Impressa ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Sem nota"}</span>}<span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></span></div>
+                <div className="admin-order-top"><div><h3><span>{order.name}</span>{whatsapp && <a className="admin-order-whatsapp" href={whatsapp} target="_blank" rel="noopener noreferrer" aria-label={`Abrir WhatsApp de ${order.name}`} title={`Conversar com ${order.name} no WhatsApp`}><WhatsAppIcon size={15} /><span>WhatsApp</span></a>}<small>#{order.id.slice(0, 8).toUpperCase()}</small></h3><small>{new Date(order.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {displayPhone(order.phone)}{order.email ? ` · ${order.email}` : ""}</small></div><span className="admin-order-pills">{order.paid_at && order.status !== "refunded" && <span className={`print-pill${order.printed_at ? " is-printed" : ""}`} title={order.printed_at ? `Impressa ${order.print_count ?? 1}× · última às ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Nota ainda não impressa"}><Printer size={12} aria-hidden="true" /> {order.printed_at ? `Impressa ${new Date(order.printed_at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}` : "Sem nota"}</span>}<span className={`status-pill status-${order.status}`}>{labels[order.status] || order.status}</span></span></div>
                 <span className={`admin-order-method ${order.method === "pickup" ? "is-pickup" : "is-delivery"}`}>{order.method === "pickup" ? <ShoppingBag size={14} aria-hidden="true" /> : <Truck size={14} aria-hidden="true" />}{order.method === "pickup" ? "Retirada" : "Delivery"}</span>
                 <p className="admin-order-items">{products.flatMap(item => orderItemLabels({ ...item, name: item.name || names[item.id] || item.id })).join(" · ")}</p>
                 <div className="admin-order-facts"><span>{order.method === "delivery" ? `Entrega · ${addressWithNeighborhood(order.address, order.neighborhood)}${order.delivery_fee === null && order.total !== null ? " · taxa a combinar no WhatsApp" : ""}` : `Retirada no ${eventLocation.name}`}</span><strong>{order.total === null ? "Total a definir" : money(order.total)}</strong></div>
