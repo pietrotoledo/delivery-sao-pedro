@@ -8,6 +8,8 @@ import { messageFor, normalizePhone, type BroadcastContact } from "./broadcast-t
 export const broadcastPace = {
   gapSeconds: [100, 240], burst: 10, longPauseSeconds: [15 * 60, 25 * 60],
   hours: [9, 20], dailyMax: 60, perRun: 2, maxWaitInRunSeconds: 150, errorsToPause: 3,
+  // 60 por dia é o recomendado; dá para subir até este teto, com aviso de risco no painel.
+  dailyHardMax: 250,
 } as const;
 export const listLimits = { lists: 50, members: 2000, name: 60 } as const;
 // Cada envio pode ter horário, teto diário e ritmo próprios, sempre dentro destes limites.
@@ -22,7 +24,7 @@ export function readSettings(raw: unknown): CampaignSettings | string {
   const hourFrom = int(input.hourFrom, defaultSettings.hourFrom), hourTo = int(input.hourTo, defaultSettings.hourTo);
   const dailyMax = int(input.dailyMax, defaultSettings.dailyMax);
   if (hourFrom < scheduleLimits.earliestHour || hourTo > scheduleLimits.latestHour || hourTo <= hourFrom) return `O horário precisa ficar entre ${scheduleLimits.earliestHour}h e ${scheduleLimits.latestHour}h.`;
-  if (dailyMax < 1 || dailyMax > broadcastPace.dailyMax) return `O máximo por dia vai de 1 a ${broadcastPace.dailyMax} por número.`;
+  if (dailyMax < 1 || dailyMax > broadcastPace.dailyHardMax) return `O máximo por dia vai de 1 a ${broadcastPace.dailyHardMax}.`;
   let startsAt: string | null = null;
   if (typeof input.startsAt === "string" && input.startsAt) {
     const time = Date.parse(input.startsAt);
@@ -151,6 +153,7 @@ export async function ensureBroadcastSchema() {
       // Para achar o mesmo número em outras listas e em envios anteriores.
       db().prepare("CREATE INDEX IF NOT EXISTS broadcast_list_members_phone ON broadcast_list_members(phone)"),
       db().prepare("CREATE INDEX IF NOT EXISTS broadcast_recipients_phone ON broadcast_recipients(phone, state)"),
+      db().prepare("CREATE TABLE IF NOT EXISTS broadcast_number_limits (instance text PRIMARY KEY NOT NULL, daily_max integer NOT NULL, updated_at text NOT NULL)"),
     ]);
     const columns = await db().prepare("PRAGMA table_info(broadcast_campaigns)").all<{ name: string }>();
     const added = [["instance", "text"], ["starts_at", "text"], ["hour_from", "integer"], ["hour_to", "integer"], ["daily_max", "integer"], ["slow", "integer"]]
@@ -168,6 +171,27 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 function localNow() { const d = new Date(Date.now() - 3 * 3600_000); return { hour: d.getUTCHours(), dayStart: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 3)).toISOString() }; }
 // Envios antigos (de antes da escolha de número) saíram pelo número da loja.
 const instanceOf = "COALESCE(c.instance, ?)";
+
+// ---------- Limite diário de cada número ----------
+
+/** Limite por dia de cada número da Evolution. Sem ajuste, vale o recomendado (60). */
+export async function numberLimits() {
+  await ensureBroadcastSchema();
+  const rows = (await db().prepare("SELECT instance, daily_max FROM broadcast_number_limits").all<{ instance: string; daily_max: number }>()).results;
+  return Object.fromEntries(rows.map(row => [row.instance, row.daily_max])) as Record<string, number>;
+}
+
+async function numberLimit(instance: string) {
+  return (await numberLimits())[instance] ?? broadcastPace.dailyMax;
+}
+
+export async function setNumberLimit(instance: string, dailyMax: number) {
+  if (!validInstanceName(instance)) throw new Error("Número inválido.");
+  if (!Number.isInteger(dailyMax) || dailyMax < 1 || dailyMax > broadcastPace.dailyHardMax) throw new Error(`O limite vai de 1 a ${broadcastPace.dailyHardMax} por dia.`);
+  await ensureBroadcastSchema();
+  await db().prepare("INSERT INTO broadcast_number_limits (instance,daily_max,updated_at) VALUES (?,?,?) ON CONFLICT(instance) DO UPDATE SET daily_max=excluded.daily_max, updated_at=excluded.updated_at")
+    .bind(instance, dailyMax, new Date().toISOString()).run();
+}
 
 // ---------- Listas de transmissão ----------
 
@@ -391,7 +415,7 @@ async function processInstance(instance: string) {
       ORDER BY c.created_at LIMIT 1`)
       .bind(storeInstance(), instance, new Date().toISOString(), hour, defaultSettings.hourFrom, hour, defaultSettings.hourTo, dayStart, defaultSettings.dailyMax).first<Campaign>();
     if (!campaign) return;
-    if (await sentTodayBy(instance) >= broadcastPace.dailyMax) return;
+    if (await sentTodayBy(instance) >= await numberLimit(instance)) return;
 
     const due = campaign.next_send_at ? Date.parse(campaign.next_send_at) - Date.now() : 0;
     if (due > 0) {

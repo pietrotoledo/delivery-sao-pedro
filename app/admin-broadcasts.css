@@ -199,3 +199,16 @@
   .broadcast-tabs { margin: 0 -2px; }
 }
 .broadcast-schedule { align-items: start; } .broadcast-schedule .broadcast-field { align-content: start; } .broadcast-hours { align-items: center; } .broadcast-hours select { flex: 1; max-width: 160px; }
+
+/* Limite por dia: aviso acima do recomendado */
+.broadcast-limit-warn { display: block; padding: 7px 10px; border-radius: 7px; background: #fff3d6; color: #7a4d00; font-size: 12px; font-weight: 700; line-height: 1.4; }
+.broadcast-limit-box { display: grid; gap: 4px; padding: 12px 14px; border-left: 3px solid #e0a100; border-radius: 0 10px 10px 0; background: #fff8e6; color: #5e4500; font-size: 13px; line-height: 1.5; }
+.broadcast-limit-box b { color: #4a3600; }
+.broadcast-limit-box p { margin: 0; }
+.broadcast-number-limit { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.broadcast-number-limit label { display: grid; gap: 4px; color: #42557a; font-size: 11px; font-weight: 800; }
+.broadcast-number-limit input { width: 90px; min-height: 34px; padding: 6px 9px; border: 1px solid var(--line-soft); border-radius: 7px; font: inherit; font-size: 14px; }
+.broadcast-number-limit button { min-height: 34px; padding: 6px 12px; border: 0; border-radius: 7px; background: var(--brand-deep); color: #fff; font-size: 12px; font-weight: 800; cursor: pointer; }
+.broadcast-number-limit button:disabled { opacity: .5; cursor: default; }
+.broadcast-number-limit .broadcast-limit-warn { flex-basis: 100%; }
+.number-today.is-full { background: #fde7e9; color: #a22b35; }

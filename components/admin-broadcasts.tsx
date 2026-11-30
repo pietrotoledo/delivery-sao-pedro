@@ -13,12 +13,13 @@ type Campaign = {
 type Pace = { hours: [number, number]; dailyMax: number; burst: number };
 type Data = { campaigns: Campaign[]; sentToday: Record<string, number>; optouts: string[]; pace: Pace; scheduleLimits: { earliestHour: number; latestHour: number; maxDaysAhead: number }; enabled: boolean; storeInstance: string };
 type Recipient = { phone: string; name: string; state: string; sent_at: string | null; last_error: string | null };
-type WhatsappNumber = { name: string; state: string; number: string; profileName: string; store: boolean };
+type WhatsappNumber = { name: string; state: string; number: string; profileName: string; store: boolean; dailyMax: number };
 type SavedList = { id: string; name: string; count: number; updated_at: string };
 type Member = { phone: string; name: string; others: string | null; sent: number };
 type SendCheck = { total: number; sent: string[]; queued: string[]; optouts: string[] };
 type Pairing = { name: string; qr: string; pairingCode: string; state: string };
 type Tab = "envios" | "novo" | "listas" | "numeros" | "optouts";
+type Caps = { recommended: number; hardMax: number };
 /** Ajustes de um envio como o formulário guarda: início em horário de João Pessoa ("2026-12-01T10:00") ou vazio para já. */
 type Schedule = { startsAt: string; hourFrom: number; hourTo: number; dailyMax: number; slow: boolean };
 
@@ -36,9 +37,9 @@ const fromLocalInput = (value: string) => value ? new Date(`${value}:00-03:00`).
 const perHour = (slow: boolean) => slow ? 6.5 : 13;
 
 /** Quantos dias o envio leva e em que dia deve terminar, pelo horário, teto diário e ritmo. */
-function forecast(total: number, s: Schedule, now: number) {
+function forecast(total: number, s: Schedule, now: number, numberMax = Infinity) {
   if (!total) return null;
-  const perDay = Math.max(1, Math.min(s.dailyMax, Math.floor(perHour(s.slow) * (s.hourTo - s.hourFrom))));
+  const perDay = Math.max(1, Math.min(s.dailyMax, numberMax, Math.floor(perHour(s.slow) * (s.hourTo - s.hourFrom))));
   const days = Math.ceil(total / perDay);
   const start = new Date(s.startsAt ? fromLocalInput(s.startsAt)! : now);
   const startHour = new Date(start.getTime() - 3 * 3600_000).getUTCHours();
@@ -70,7 +71,7 @@ async function request<T>(url: string, init?: RequestInit) {
 }
 
 /** Quando começar, horário, máximo por dia e ritmo. Usado no novo envio e no "Ajustar" de um envio em andamento. */
-function ScheduleFields({ value, onChange, limits, maxPerDay, now }: { value: Schedule; onChange: (s: Schedule) => void; limits: Data["scheduleLimits"]; maxPerDay: number; now: number }) {
+function ScheduleFields({ value, onChange, limits, caps, numberMax, now }: { value: Schedule; onChange: (s: Schedule) => void; limits: Data["scheduleLimits"]; caps: Caps; numberMax?: number; now: number }) {
   const hours = Array.from({ length: limits.latestHour - limits.earliestHour + 1 }, (_, i) => limits.earliestHour + i);
   const set = (patch: Partial<Schedule>) => onChange({ ...value, ...patch });
   const min = toLocalInput(new Date(now).toISOString());
@@ -89,8 +90,11 @@ function ScheduleFields({ value, onChange, limits, maxPerDay, now }: { value: Sc
       </div>
     </div>
     <label className="broadcast-field"><span>Máximo por dia <b className="broadcast-range-value">{value.dailyMax}</b></span>
-      <input type="range" min={5} max={maxPerDay} step={5} value={value.dailyMax} onChange={e => set({ dailyMax: +e.target.value })} />
-      <small className="broadcast-panel-help">Até {maxPerDay} por número. Menos por dia é mais seguro para números novos.</small>
+      <input type="range" min={5} max={caps.hardMax} step={5} value={value.dailyMax} onChange={e => set({ dailyMax: +e.target.value })} />
+      {value.dailyMax > caps.recommended
+        ? <small className="broadcast-limit-warn">Acima do limite recomendado de {caps.recommended} por dia. Pode seguir, mas o risco de o WhatsApp bloquear o número aumenta.</small>
+        : <small className="broadcast-panel-help">Recomendado: até {caps.recommended} por dia em cada número. Menos é mais seguro para números novos.</small>}
+      {numberMax !== undefined && value.dailyMax > numberMax && <small className="broadcast-limit-warn">O número escolhido está limitado a {numberMax} por dia, então valem {numberMax}. Para subir, mude o limite dele na aba Números.</small>}
     </label>
     <div className="broadcast-field"><span>Ritmo</span>
       <div className="broadcast-segment" role="radiogroup">
@@ -138,6 +142,8 @@ export default function AdminBroadcasts() {
   const [newNumberName, setNewNumberName] = useState("");
   const [pairPhone, setPairPhone] = useState("");
   const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [caps, setCaps] = useState<Caps>({ recommended: 60, hardMax: 250 });
+  const [limitDraft, setLimitDraft] = useState<Record<string, string>>({});
 
   const parsed = useMemo(() => parseContactList(list), [list]);
   const blocked = useMemo(() => new Set(data?.optouts ?? []), [data]);
@@ -152,16 +158,17 @@ export default function AdminBroadcasts() {
   const available = sendCheck ? sendCheck.total - optoutSet.size - (skipContacted ? contactedCount : 0) : pastedSendable.length + fromLists;
   const recipientsCount = limitOn ? Math.min(limit, available) : available;
   const selectedNumber = numbers.find(n => n.name === instance);
-  const plan = forecast(recipientsCount, schedule, now);
+  const plan = forecast(recipientsCount, schedule, now, selectedNumber?.dailyMax);
   const limits = data?.scheduleLimits ?? { earliestHour: 7, latestHour: 22, maxDaysAhead: 60 };
-  const maxPerDay = data?.pace.dailyMax ?? 60;
+  const leftToday = selectedNumber ? Math.max(0, selectedNumber.dailyMax - (data?.sentToday[selectedNumber.name] ?? 0)) : 0;
   const currentTab: Tab = tab ?? (data?.campaigns.length ? "envios" : "novo");
 
   const load = useCallback(async () => { setData(await request<Data>("/api/admin/broadcasts")); setNow(Date.now()); }, []);
   const loadLists = useCallback(async () => setLists((await request<{ lists: SavedList[] }>("/api/admin/broadcasts/lists")).lists), []);
   const loadNumbers = useCallback(async () => {
-    const result = await request<{ numbers: WhatsappNumber[]; error?: string }>("/api/admin/broadcasts/numbers");
+    const result = await request<{ numbers: WhatsappNumber[]; error?: string; recommended?: number; hardMax?: number }>("/api/admin/broadcasts/numbers");
     setNumbers(result.numbers); setNumbersError(result.error ?? "");
+    if (result.recommended && result.hardMax) setCaps({ recommended: result.recommended, hardMax: result.hardMax });
     // Padrão: um número conectado que não seja o da loja, para os convites não arriscarem os avisos de pedido.
     setInstance(current => current && result.numbers.some(n => n.name === current) ? current
       : (result.numbers.find(n => !n.store && n.state === "open") ?? result.numbers.find(n => n.state === "open") ?? result.numbers[0])?.name ?? "");
@@ -279,6 +286,13 @@ export default function AdminBroadcasts() {
     setPairing({ name: numberName, qr: result.qr, pairingCode: result.pairingCode, state: "connecting" });
     if (create) setNewNumberName("");
   }, loadNumbers);
+  const saveLimit = (item: WhatsappNumber) => run("limit-" + item.name, async () => {
+    const dailyMax = Math.floor(Number(limitDraft[item.name]));
+    if (dailyMax > caps.recommended && !window.confirm(`Deixar "${item.profileName || item.name}" mandar até ${dailyMax} por dia? Acima de ${caps.recommended} o risco de bloqueio do número aumenta.`)) return;
+    await request("/api/admin/broadcasts/numbers", { method: "POST", body: JSON.stringify({ action: "limit", name: item.name, dailyMax }) });
+    setLimitDraft(d => { const next = { ...d }; delete next[item.name]; return next; });
+    return `Limite de "${item.profileName || item.name}" agora é ${dailyMax} por dia.`;
+  }, loadNumbers);
   const removeNumber = (item: WhatsappNumber) => run("number-" + item.name, async () => {
     if (!window.confirm(`Desconectar e remover o número "${item.name}" da Evolution? Para usar de novo será preciso ler o QR.`)) return;
     await request("/api/admin/broadcasts/numbers", { method: "POST", body: JSON.stringify({ action: "remove", name: item.name }) });
@@ -324,7 +338,7 @@ export default function AdminBroadcasts() {
       const via = numbers.find(n => n.name === c.instance);
       const waiting = waitingFor(c, now);
       const isScheduled = c.state === "sending" && c.starts_at && Date.parse(c.starts_at) > now;
-      const eta = left && (c.state === "sending" || c.state === "paused") ? forecast(left, scheduleOf(c, now), now) : null;
+      const eta = left && (c.state === "sending" || c.state === "paused") ? forecast(left, scheduleOf(c, now), now, via?.dailyMax) : null;
       return <article className={`broadcast-card is-${c.state}${isScheduled ? " is-scheduled" : ""}`} key={c.id}>
         <div className="broadcast-card-top">
           <div><h3>{c.name}</h3><small>Criado em {time(c.created_at)} · {c.total} contatos · sai por {via ? (via.profileName || via.name) : c.instance}</small></div>
@@ -349,7 +363,7 @@ export default function AdminBroadcasts() {
           <button type="button" onClick={() => toggleRecipients(c.id)}><Users size={15} /> {open === c.id ? "Esconder contatos" : "Ver contatos"}</button>
         </div>
         {editing?.id === c.id && <div className="broadcast-edit">
-          <ScheduleFields value={editing.schedule} onChange={s => setEditing({ id: c.id, schedule: s })} limits={limits} maxPerDay={maxPerDay} now={now} />
+          <ScheduleFields value={editing.schedule} onChange={s => setEditing({ id: c.id, schedule: s })} limits={limits} caps={caps} numberMax={via?.dailyMax} now={now} />
           <div className="broadcast-actions"><button type="button" className="is-primary" disabled={busy === "settings"} onClick={saveSettings}>Salvar ajustes</button><button type="button" onClick={() => setEditing(null)}>Fechar</button></div>
         </div>}
         {open === c.id && <div className="broadcast-recipients">{recipients.length ? <table><tbody>{recipients.map(r => <tr key={r.phone}>
@@ -416,11 +430,16 @@ export default function AdminBroadcasts() {
 
       <div className="admin-panel broadcast-step">
         <h3><span>3</span> Quando enviar</h3>
-        <ScheduleFields value={schedule} onChange={setSchedule} limits={limits} maxPerDay={maxPerDay} now={now} />
+        <ScheduleFields value={schedule} onChange={setSchedule} limits={limits} caps={caps} numberMax={selectedNumber?.dailyMax} now={now} />
         {plan && <div className="broadcast-forecast">
           <CalendarClock size={20} />
           <p><b>{plural(recipientsCount, "pessoa", "pessoas")}</b>, até {plan.perDay} por dia, das {schedule.hourFrom}h às {schedule.hourTo}h.
             <br />{plan.days === 1 ? <>Deve terminar no mesmo dia ({dayName(plan.end)}).</> : <>Leva cerca de {plan.days} dias: de {dayName(plan.first)} até {dayName(plan.end)}.</>}</p>
+        </div>}
+        {plan && recipientsCount > Math.min(caps.recommended, plan.perDay) && <div className="broadcast-limit-box">
+          <b>{recipientsCount > caps.recommended ? `Passa do limite de ${caps.recommended} por dia` : `Passa do máximo de ${plan.perDay} por dia`}, e tudo bem.</b>
+          <p>O site manda {plan.perDay} por dia e continua nos dias seguintes até terminar ({plural(plan.days, "dia", "dias")}). Se quiser mais rápido, aumente o máximo por dia acima ou divida as listas entre dois números.</p>
+          {selectedNumber && <p>Hoje este número ainda pode mandar <b>{leftToday}</b> de {selectedNumber.dailyMax}.</p>}
         </div>}
         <p className="broadcast-note">Use listas de pessoas que conhecem a ação, como grupos da paróquia e do EJC. A lista de clientes do site não pode ser usada para isso: a política de privacidade só permite mensagens sobre o próprio pedido.</p>
         <button type="button" className="admin-primary broadcast-start" disabled={startDisabled} onClick={start}>
@@ -458,14 +477,19 @@ export default function AdminBroadcasts() {
     {currentTab === "numeros" && <div className="admin-panel broadcast-numbers-panel">
       <div className="broadcast-panel-head"><h3><Smartphone size={18} /> Números de WhatsApp</h3>
         <button type="button" className="broadcast-icon-button" onClick={() => loadNumbers().catch(f => setNumbersError(f.message))} title="Atualizar"><RefreshCw size={15} /> Atualizar</button></div>
-      <p className="broadcast-panel-help">Cada número conectado na Evolution pode mandar convites, com limite próprio de {maxPerDay} por dia. Use um número diferente do da loja para não arriscar os avisos de pedido.</p>
+      <p className="broadcast-panel-help">Cada número conectado na Evolution pode mandar convites, com limite próprio por dia (recomendado: até {caps.recommended}). Use um número diferente do da loja para não arriscar os avisos de pedido.</p>
       {numbersError && <p className="broadcast-error">{numbersError}</p>}
       <div className="broadcast-number-grid">{numbers.map(n => <div className={`broadcast-number ${n.state === "open" ? "is-open" : "is-closed"}`} key={n.name}>
         <div><strong>{n.profileName || n.name}</strong><small>{n.number ? prettyPhone(n.number) : "sem número ainda"} · {n.name}</small></div>
         <div className="broadcast-number-tags">
           <span className={`number-state ${n.state === "open" ? "is-open" : ""}`}>{n.state === "open" ? "Conectado" : n.state === "connecting" ? "Aguardando QR" : "Desconectado"}</span>
           {n.store && <span className="number-store">Loja · avisos de pedido</span>}
-          <span className="number-today">{data?.sentToday[n.name] ?? 0}/{maxPerDay} hoje</span>
+          <span className={`number-today${(data?.sentToday[n.name] ?? 0) >= n.dailyMax ? " is-full" : ""}`}>{data?.sentToday[n.name] ?? 0}/{n.dailyMax} hoje</span>
+        </div>
+        <div className="broadcast-number-limit">
+          <label>Limite por dia<input type="number" min={1} max={caps.hardMax} inputMode="numeric" value={limitDraft[n.name] ?? String(n.dailyMax)} onChange={e => setLimitDraft(d => ({ ...d, [n.name]: e.target.value }))} /></label>
+          {limitDraft[n.name] !== undefined && Number(limitDraft[n.name]) !== n.dailyMax && <button type="button" disabled={Boolean(busy) || !(Number(limitDraft[n.name]) >= 1 && Number(limitDraft[n.name]) <= caps.hardMax)} onClick={() => saveLimit(n)}>Salvar</button>}
+          {Number(limitDraft[n.name] ?? n.dailyMax) > caps.recommended && <small className="broadcast-limit-warn">Acima de {caps.recommended} por dia: mais risco de bloqueio. Pode usar, mas vá com calma em número novo.</small>}
         </div>
         <div className="broadcast-actions">
           {n.state !== "open" && <button type="button" disabled={Boolean(busy)} onClick={() => connect(n.name, false)}><QrCode size={15} /> Conectar</button>}

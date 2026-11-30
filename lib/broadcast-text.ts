@@ -5,7 +5,8 @@ export type BroadcastContact = { phone: string; name: string };
 export type ParsedList = { contacts: BroadcastContact[]; invalid: string[]; duplicates: number };
 
 export const optOutFooter = "Se preferir não receber esse tipo de mensagem, é só me avisar 🙏";
-export const broadcastLimits = { contacts: 500, versions: 3, messageLength: 1500 } as const;
+// Um envio grande só leva mais dias: o ritmo e o teto diário seguram a velocidade.
+export const broadcastLimits = { contacts: 2000, versions: 3, messageLength: 1500 } as const;
 
 /** Número brasileiro no formato do WhatsApp (55 + DDD + número), ou null se não der para entender. */
 export function normalizePhone(raw: string) {
