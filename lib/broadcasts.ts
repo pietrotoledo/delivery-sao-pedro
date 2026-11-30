@@ -10,11 +10,34 @@ export const broadcastPace = {
   hours: [9, 20], dailyMax: 60, perRun: 2, maxWaitInRunSeconds: 150, errorsToPause: 3,
 } as const;
 export const listLimits = { lists: 50, members: 2000, name: 60 } as const;
+// Cada envio pode ter horário, teto diário e ritmo próprios, sempre dentro destes limites.
+export const scheduleLimits = { earliestHour: 7, latestHour: 22, maxDaysAhead: 60 } as const;
+export type CampaignSettings = { startsAt: string | null; hourFrom: number; hourTo: number; dailyMax: number; slow: boolean };
+export const defaultSettings: CampaignSettings = { startsAt: null, hourFrom: broadcastPace.hours[0], hourTo: broadcastPace.hours[1], dailyMax: broadcastPace.dailyMax, slow: false };
+
+/** Confere e corrige os ajustes vindos do painel. Devolve a mensagem de erro, se houver. */
+export function readSettings(raw: unknown): CampaignSettings | string {
+  const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const int = (value: unknown, fallback: number) => typeof value === "number" && Number.isInteger(value) ? value : fallback;
+  const hourFrom = int(input.hourFrom, defaultSettings.hourFrom), hourTo = int(input.hourTo, defaultSettings.hourTo);
+  const dailyMax = int(input.dailyMax, defaultSettings.dailyMax);
+  if (hourFrom < scheduleLimits.earliestHour || hourTo > scheduleLimits.latestHour || hourTo <= hourFrom) return `O horário precisa ficar entre ${scheduleLimits.earliestHour}h e ${scheduleLimits.latestHour}h.`;
+  if (dailyMax < 1 || dailyMax > broadcastPace.dailyMax) return `O máximo por dia vai de 1 a ${broadcastPace.dailyMax} por número.`;
+  let startsAt: string | null = null;
+  if (typeof input.startsAt === "string" && input.startsAt) {
+    const time = Date.parse(input.startsAt);
+    if (!Number.isFinite(time)) return "Data de início inválida.";
+    if (time > Date.now() + scheduleLimits.maxDaysAhead * 86_400_000) return `Agende para no máximo ${scheduleLimits.maxDaysAhead} dias à frente.`;
+    if (time > Date.now()) startsAt = new Date(time).toISOString();
+  }
+  return { startsAt, hourFrom, hourTo, dailyMax, slow: input.slow === true };
+}
 
 export type Campaign = {
   id: string; name: string; versions_json: string; footer: number; state: "sending" | "paused" | "done" | "cancelled";
   total: number; created_at: string; updated_at: string; next_send_at: string | null; streak: number;
   errors: number; last_error: string | null; instance: string | null;
+  starts_at: string | null; hour_from: number | null; hour_to: number | null; daily_max: number | null; slow: number | null;
 };
 type Recipient = { id: string; campaign_id: string; position: number; phone: string; name: string; state: string };
 export type WhatsappNumber = { name: string; state: string; number: string; profileName: string; store: boolean };
@@ -130,7 +153,9 @@ export async function ensureBroadcastSchema() {
       db().prepare("CREATE INDEX IF NOT EXISTS broadcast_recipients_phone ON broadcast_recipients(phone, state)"),
     ]);
     const columns = await db().prepare("PRAGMA table_info(broadcast_campaigns)").all<{ name: string }>();
-    if (!columns.results.some(column => column.name === "instance")) await db().prepare("ALTER TABLE broadcast_campaigns ADD COLUMN instance text").run();
+    const added = [["instance", "text"], ["starts_at", "text"], ["hour_from", "integer"], ["hour_to", "integer"], ["daily_max", "integer"], ["slow", "integer"]]
+      .filter(([name]) => !columns.results.some(column => column.name === name));
+    for (const [name, type] of added) await db().prepare(`ALTER TABLE broadcast_campaigns ADD COLUMN ${name} ${type}`).run();
   })().catch(error => { ready = undefined; throw error; });
   await ready;
 }
@@ -265,21 +290,24 @@ async function alreadyContacted(phones: string[]) {
   return new Set([...check.sent, ...check.queued]);
 }
 
-export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string, skipContacted = false) {
+export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string, skipContacted = false, settings: CampaignSettings = defaultSettings, limit?: number) {
   await ensureBroadcastSchema();
   const optouts = new Set((await db().prepare("SELECT phone FROM broadcast_optouts").all<{ phone: string }>()).results.map(r => r.phone));
   const contacted = skipContacted ? await alreadyContacted(contacts.map(c => c.phone)) : new Set<string>();
   const allowed = contacts.filter(c => !optouts.has(c.phone));
-  const list = allowed.filter(c => !contacted.has(c.phone));
+  const eligible = allowed.filter(c => !contacted.has(c.phone));
+  // "Mandar para quantas pessoas": os primeiros da lista. Os outros ficam para um próximo envio.
+  const list = limit && limit > 0 ? eligible.slice(0, limit) : eligible;
   if (!allowed.length) throw new Error("Nenhum contato para enviar (todos estão na lista de quem não quer receber).");
   if (!list.length) throw new Error("Todos esses números já receberam convite ou estão na fila de outro envio.");
   const id = crypto.randomUUID(), now = new Date().toISOString();
-  const statements = [db().prepare("INSERT INTO broadcast_campaigns (id,name,versions_json,footer,state,total,created_at,updated_at,next_send_at,instance) VALUES (?,?,?,?,'sending',?,?,?,?,?)")
-    .bind(id, name, JSON.stringify(versions), footer ? 1 : 0, list.length, now, now, now, instance)];
+  const statements = [db().prepare(`INSERT INTO broadcast_campaigns (id,name,versions_json,footer,state,total,created_at,updated_at,next_send_at,instance,starts_at,hour_from,hour_to,daily_max,slow)
+      VALUES (?,?,?,?,'sending',?,?,?,?,?,?,?,?,?,?)`)
+    .bind(id, name, JSON.stringify(versions), footer ? 1 : 0, list.length, now, now, settings.startsAt ?? now, instance, settings.startsAt, settings.hourFrom, settings.hourTo, settings.dailyMax, settings.slow ? 1 : 0)];
   list.forEach((c, position) => statements.push(db().prepare("INSERT OR IGNORE INTO broadcast_recipients (id,campaign_id,position,phone,name) VALUES (?,?,?,?,?)")
     .bind(crypto.randomUUID(), id, position, c.phone, c.name)));
   for (let i = 0; i < statements.length; i += 90) await db().batch(statements.slice(i, i + 90));
-  return { id, total: list.length, skippedOptouts: contacts.length - allowed.length, skippedContacted: allowed.length - list.length };
+  return { id, total: list.length, skippedOptouts: contacts.length - allowed.length, skippedContacted: allowed.length - eligible.length, leftForLater: eligible.length - list.length };
 }
 
 async function sentTodayBy(instance: string) {
@@ -296,9 +324,12 @@ export async function listCampaigns() {
   const today = (await db().prepare(`SELECT ${instanceOf} AS instance, COUNT(*) AS n FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
     WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? GROUP BY 1`).bind(storeInstance(), dayStart).all<{ instance: string; n: number }>()).results;
   const optouts = (await db().prepare("SELECT phone FROM broadcast_optouts ORDER BY created_at DESC").all<{ phone: string }>()).results.map(r => r.phone);
+  const campaignToday = (await db().prepare("SELECT campaign_id, COUNT(*) AS n FROM broadcast_recipients WHERE state IN ('sent','uncertain') AND sent_at>=? GROUP BY campaign_id")
+    .bind(dayStart).all<{ campaign_id: string; n: number }>()).results;
   return {
-    campaigns: campaigns.map(c => ({ ...c, instance: c.instance ?? storeInstance(), versions: JSON.parse(c.versions_json) as string[], counts: Object.fromEntries(counts.filter(r => r.campaign_id === c.id).map(r => [r.state, r.n])) })),
-    sentToday: Object.fromEntries(today.map(row => [row.instance, row.n])), optouts, pace: broadcastPace, enabled: broadcastsEnabled(), storeInstance: storeInstance(),
+    campaigns: campaigns.map(c => ({ ...c, instance: c.instance ?? storeInstance(), today: campaignToday.find(r => r.campaign_id === c.id)?.n ?? 0,
+      hour_from: c.hour_from ?? defaultSettings.hourFrom, hour_to: c.hour_to ?? defaultSettings.hourTo, daily_max: c.daily_max ?? defaultSettings.dailyMax, slow: c.slow ?? 0, versions: JSON.parse(c.versions_json) as string[], counts: Object.fromEntries(counts.filter(r => r.campaign_id === c.id).map(r => [r.state, r.n])) })),
+    sentToday: Object.fromEntries(today.map(row => [row.instance, row.n])), optouts, pace: broadcastPace, scheduleLimits, enabled: broadcastsEnabled(), storeInstance: storeInstance(),
   };
 }
 
@@ -314,6 +345,15 @@ export async function setCampaignState(id: string, action: "pause" | "resume" | 
     : action === "resume" ? "UPDATE broadcast_campaigns SET state='sending',errors=0,last_error=NULL,next_send_at=?,updated_at=? WHERE id=? AND state='paused'"
     : "UPDATE broadcast_campaigns SET state='cancelled',updated_at=? WHERE id=? AND state IN ('sending','paused')";
   const result = await (action === "resume" ? db().prepare(query).bind(now, now, id) : db().prepare(query).bind(now, id)).run();
+  return result.meta.changes > 0;
+}
+
+/** Muda início, horário, teto diário e ritmo de um envio que ainda não terminou. */
+export async function setCampaignSettings(id: string, settings: CampaignSettings) {
+  await ensureBroadcastSchema();
+  const now = new Date().toISOString();
+  const result = await db().prepare(`UPDATE broadcast_campaigns SET starts_at=?,hour_from=?,hour_to=?,daily_max=?,slow=?,next_send_at=?,updated_at=?
+    WHERE id=? AND state IN ('sending','paused')`).bind(settings.startsAt, settings.hourFrom, settings.hourTo, settings.dailyMax, settings.slow ? 1 : 0, settings.startsAt ?? now, now, id).run();
   return result.meta.changes > 0;
 }
 
@@ -333,8 +373,9 @@ export async function processBroadcasts() {
   if (!broadcastsEnabled()) return;
   await ensureBroadcastSchema();
   const { hour } = localNow();
-  if (hour < broadcastPace.hours[0] || hour >= broadcastPace.hours[1]) return;
-  const instances = (await db().prepare(`SELECT DISTINCT ${instanceOf} AS instance FROM broadcast_campaigns c WHERE c.state='sending'`).bind(storeInstance()).all<{ instance: string }>()).results.map(row => row.instance);
+  if (hour < scheduleLimits.earliestHour || hour >= scheduleLimits.latestHour) return;
+  const instances = (await db().prepare(`SELECT DISTINCT ${instanceOf} AS instance FROM broadcast_campaigns c WHERE c.state='sending' AND (c.starts_at IS NULL OR c.starts_at<=?)`)
+    .bind(storeInstance(), new Date().toISOString()).all<{ instance: string }>()).results.map(row => row.instance);
   await Promise.all(instances.map(instance => processInstance(instance).catch(error => console.error(`Falha nos convites de ${instance}`, error))));
 }
 
@@ -342,7 +383,13 @@ async function processInstance(instance: string) {
   const isStore = instance === storeInstance();
   let waited = false;
   for (let round = 0; round < broadcastPace.perRun; round++) {
-    const campaign = await db().prepare(`SELECT c.* FROM broadcast_campaigns c WHERE c.state='sending' AND ${instanceOf}=? ORDER BY c.created_at LIMIT 1`).bind(storeInstance(), instance).first<Campaign>();
+    // O primeiro envio deste número que já começou, está no horário dele e ainda não bateu o teto do dia.
+    const { hour, dayStart } = localNow();
+    const campaign = await db().prepare(`SELECT c.* FROM broadcast_campaigns c WHERE c.state='sending' AND ${instanceOf}=?
+        AND (c.starts_at IS NULL OR c.starts_at<=?) AND ? >= COALESCE(c.hour_from, ?) AND ? < COALESCE(c.hour_to, ?)
+        AND (SELECT COUNT(*) FROM broadcast_recipients r WHERE r.campaign_id=c.id AND r.state IN ('sent','uncertain') AND r.sent_at>=?) < COALESCE(c.daily_max, ?)
+      ORDER BY c.created_at LIMIT 1`)
+      .bind(storeInstance(), instance, new Date().toISOString(), hour, defaultSettings.hourFrom, hour, defaultSettings.hourTo, dayStart, defaultSettings.dailyMax).first<Campaign>();
     if (!campaign) return;
     if (await sentTodayBy(instance) >= broadcastPace.dailyMax) return;
 
@@ -367,7 +414,7 @@ async function processInstance(instance: string) {
     // Reserva a vez desta campanha antes de enviar, para duas rodadas do cron não mandarem juntas.
     const now = new Date().toISOString();
     const nextStreak = campaign.streak + 1;
-    const gap = nextStreak % broadcastPace.burst === 0 ? rand(broadcastPace.longPauseSeconds) : rand(broadcastPace.gapSeconds);
+    const gap = (nextStreak % broadcastPace.burst === 0 ? rand(broadcastPace.longPauseSeconds) : rand(broadcastPace.gapSeconds)) * (campaign.slow ? 2 : 1);
     const slot = await db().prepare("UPDATE broadcast_campaigns SET next_send_at=?,updated_at=? WHERE id=? AND state='sending' AND (next_send_at IS NULL OR next_send_at<=?)")
       .bind(later(gap), now, campaign.id, now).run();
     if (!slot.meta.changes) return;

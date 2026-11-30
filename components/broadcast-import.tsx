@@ -29,7 +29,7 @@ export default function BroadcastImport({ listId, busy, disabled, label, submitL
   const [text, setText] = useState("");
   const [file, setFile] = useState<{ name: string; parsed: ParsedList } | null>(null);
   const [fileError, setFileError] = useState("");
-  const [check, setCheck] = useState<Check | null>(null);
+  const [checked, setChecked] = useState<{ key: string; value: Check } | null>(null);
   const [checking, setChecking] = useState(false);
   const [skipOthers, setSkipOthers] = useState(false);
   const [skipSent, setSkipSent] = useState(false);
@@ -37,16 +37,16 @@ export default function BroadcastImport({ listId, busy, disabled, label, submitL
 
   const parsed = useMemo(() => merge(file?.parsed ?? null, parseContactList(text)), [file, text]);
   const phonesKey = parsed.contacts.map(c => c.phone).join(",");
+  const check = checked?.key === phonesKey ? checked.value : null;
 
   useEffect(() => {
-    setCheck(null);
     if (!phonesKey) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setChecking(true);
       try {
         const response = await fetch("/api/admin/broadcasts/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phones: phonesKey.split(","), listId }), signal: controller.signal });
-        if (response.ok) setCheck(await response.json() as Check);
+        if (response.ok) setChecked({ key: phonesKey, value: await response.json() as Check });
       } catch { /* sem conferência, ainda dá para salvar */ }
       finally { if (!controller.signal.aborted) setChecking(false); }
     }, 450);
@@ -84,7 +84,7 @@ export default function BroadcastImport({ listId, busy, disabled, label, submitL
 
   async function submit() {
     const ok = await onSubmit(contactsToText(view.final));
-    if (ok !== false) { setText(""); setFile(null); setCheck(null); }
+    if (ok !== false) { setText(""); setFile(null); setChecked(null); }
   }
 
   const hasInput = parsed.contacts.length > 0 || parsed.invalid.length > 0;
