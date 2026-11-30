@@ -12,7 +12,7 @@ import QrCode from "./qr-code";
 import { deliveryDirectionsUrl } from "@/lib/delivery-links";
 
 type Order = {
-  id: string; name: string; method: string; neighborhood: string | null; address: string | null; notes: string | null;
+  id: string; name: string; phone?: string | null; method: string; neighborhood: string | null; address: string | null; notes: string | null;
   items_json: string; burger_count: number; total: number | null; status: string; paid_at: string | null;
   printed_at?: string | null; print_count?: number; delivery_driver_name?: string | null;
 };
@@ -51,6 +51,12 @@ function layoutSheets(orders: Order[], fit: Fit, cols: number, rows: number) {
 
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const time = (value: string) => new Date(value).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+// Telefone legível no papel: (83) 99999-9999. Formato desconhecido sai como veio.
+const phoneText = (phone: string) => {
+  const digits = phone.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  return digits.length === 11 ? `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`
+    : digits.length === 10 ? `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}` : phone.trim();
+};
 const code = (id: string) => id.slice(0, 8).toUpperCase();
 const items = (order: Order) => (JSON.parse(order.items_json) as (Parameters<typeof orderItemLabels>[0] & { id: string })[]).flatMap(item => orderItemLabels({ ...item, name: item.name || item.id }));
 
@@ -229,6 +235,7 @@ export default function AdminNotes() {
             <span className={`note-method${delivery ? " is-delivery" : ""}`}>{delivery ? "ENTREGA" : "RETIRADA"}</span>
           </div>
           <h2>{order.name}</h2>
+          {order.phone?.trim() && <p className="note-phone">Tel. {phoneText(order.phone)}</p>}
           <p className="note-meta">#{code(order.id)} · pago às {time(order.paid_at!)}</p>
           {delivery && <p className="note-address"><b>{order.neighborhood || "Bairro não informado"}</b>{order.address ? ` · ${order.address}` : ""}</p>}
           {order.delivery_driver_name && <p className="note-meta">Entregador: {order.delivery_driver_name}</p>}
