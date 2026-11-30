@@ -40,8 +40,9 @@ next-env.d.ts
 /.wrangler/
 # Checkout-local execution profile and tool state; share only installed project skills.
 /.sites-runtime/
-/.agents/*
-!/.agents/skills/
 /.codex/
 /outputs/
 /work/
+
+# cache do TypeScript
+*.tsbuildinfo
