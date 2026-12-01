@@ -60,7 +60,11 @@ export function orderNoticeMessage(order: Order, event: OrderNotice, origin: str
 // conclusão e os lembretes do dia do evento (o "pagamento confirmado" já traz data e horário).
 export const whatsappPixReminderMinutes = 15;
 // Intervalo mínimo entre duas mensagens quaisquer da loja (1 min), mais até 1 min aleatório no envio agendado.
-export const whatsappGap = { minSeconds: 60, jitterSeconds: 60 } as const;
+// Intervalo entre WhatsApps: 45 a 90 s, sorteado. Mais rápido que isso aumenta o risco de bloqueio do número.
+export const whatsappGap = { minSeconds: 45, jitterSeconds: 45 } as const;
+
+// Na fila, os avisos da noite passam na frente: saiu para entrega e pronto, depois pagamento, depois o lembrete de Pix. O resto (que o WhatsApp nem envia) fica no fim.
+const queuePriority = "CASE event WHEN 'out_for_delivery' THEN 0 WHEN 'ready' THEN 0 WHEN 'paid' THEN 1 WHEN 'pix_available' THEN 2 ELSE 3 END";
 
 export function skippedOnWhatsapp(order: Pick<Order, "method" | "payment_mode">, event: OrderNotice) {
   return event === "preparing" || event === "completed" || event === "event_morning" || event === "event_evening"
@@ -198,7 +202,7 @@ export async function retryEvolutionNotifications({ spaced = false } = {}) {
     .bind(now, stale).run();
   await db().prepare("UPDATE order_notifications SET state='superseded',updated_at=? WHERE event='pix_available' AND state IN ('pending','failed') AND EXISTS (SELECT 1 FROM orders WHERE orders.id=order_notifications.order_id AND (paid_at IS NOT NULL OR status NOT IN ('ready_for_payment','awaiting_payment')))")
     .bind(now).run();
-  const rows = await db().prepare("SELECT id FROM order_notifications WHERE state IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY COALESCE(next_attempt_at, updated_at) LIMIT ?")
+  const rows = await db().prepare(`SELECT id FROM order_notifications WHERE state IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY ${queuePriority}, COALESCE(next_attempt_at, updated_at) LIMIT ?`)
     .bind(now, spaced ? notificationBatch.whatsapp : 1).all<{id: string}>();
   for (const [index, row] of rows.results.entries()) {
     const sent = await sendNotice(row.id);

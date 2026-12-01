@@ -175,6 +175,17 @@ test('panel-triggered retry sends at most one WhatsApp and never waits', async (
   assert.equal(h.stats.posts, 1);
 });
 
+test('queue sends the night notices before older Pix reminders', async () => {
+  const h = setup();
+  await h.seed('whatsapp', 'pix-first');
+  await h.seed('whatsapp', 'paid-second', 'paid', true);
+  await h.seed('whatsapp', 'out-third', 'out_for_delivery', true);
+  await h.wa.retryEvolutionNotifications();
+  assert.equal(h.state('whatsapp', 'out-third', 'out_for_delivery'), 'accepted');
+  assert.equal(h.state('whatsapp', 'paid-second', 'paid'), 'pending');
+  assert.equal(h.state('whatsapp', 'pix-first'), 'pending');
+});
+
 test('cold notification schema, event registration and full mixed retry stay under 50 subrequests', async () => {
   const h = setup({ clock: true });
   for (let i = 0; i < 10; i++) {
