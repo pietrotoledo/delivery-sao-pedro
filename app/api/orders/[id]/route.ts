@@ -5,5 +5,5 @@ export async function GET(_request: Request, context: {params: Promise<{id:strin
   const {id} = await context.params;
   const order = await getOrder(id);
   if (!order) return json({error:"Pedido não encontrado."},404);
-  return json({order:publicOrder(order),storeWhatsapp:storeWhatsapp(),demo:!paymentHandle()});
+  return json({order:publicOrder(order),storeWhatsapp:await storeWhatsapp(),demo:!paymentHandle()});
 }

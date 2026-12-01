@@ -1,7 +1,7 @@
 import { env, waitUntil } from "cloudflare:workers";
 import { db, ensureSchema, getOrder, type Order } from "./store";
 import { eventReminderActive, eventReminderText, isEventReminder, orderEventSchedule, type EventReminder } from "./event-schedule";
-import { defaultStoreWhatsapp } from "./store-contact";
+import { noticeInstance, storeWhatsappNumber } from "./store-whatsapp";
 import { ensureNotificationSchema, notificationBatch, pixNoticeExpired } from "./notification-queue";
 
 export type OrderNotice = "pix_available" | "paid" | "preparing" | "ready" | "out_for_delivery" | "completed" | EventReminder;
@@ -31,12 +31,8 @@ export const deliveryFeeToArrange = (order: Pick<Order, "method" | "delivery_fee
 
 export const uberMotoNotice = "Vamos calcular o seu frete pelo Uber Moto e te enviar o valor por aqui no WhatsApp. Se precisar falar com a gente, é só responder esta mensagem.";
 
-// Número de WhatsApp da loja exibido ao cliente: (61) 99647-9192. STORE_WHATSAPP substitui, se definido.
-export function storeWhatsapp(): string {
-  const configured = env.STORE_WHATSAPP?.replace(/\D/g, "");
-  if (!configured) return defaultStoreWhatsapp;
-  return configured.length <= 11 ? `55${configured}` : configured;
-}
+// Número de WhatsApp da loja exibido ao cliente: o escolhido no painel para os avisos; senão STORE_WHATSAPP ou (61) 99647-9192.
+export const storeWhatsapp = () => storeWhatsappNumber();
 
 export function orderNoticeMessage(order: Order, event: OrderNotice, origin: string) {
   if (order.method === "pickup" && (order.status === "completed" || event === "completed")) return null;
@@ -114,8 +110,10 @@ async function enqueueOrderNotice(orderId: string, event: OrderNotice, origin: s
 
 /** Returns true when a message was submitted to Evolution (even if the answer was lost). */
 async function sendNotice(id: string) {
-  const config = settings();
-  if (!config) return false;
+  const base = settings();
+  if (!base) return false;
+  // O número dos avisos pode ser trocado no painel (aba Números dos Convites).
+  const config = { ...base, instance: await noticeInstance() };
   const now = new Date().toISOString();
   const lastAllowed = new Date(Date.now() - whatsappGap.minSeconds * 1000).toISOString();
   // A trava de intervalo fica no próprio claim, então dois envios simultâneos não passam juntos.

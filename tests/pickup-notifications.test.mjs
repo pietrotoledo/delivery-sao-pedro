@@ -34,7 +34,7 @@ async function setup({ status = 'completed', event = 'ready', method = 'pickup',
     .run('notice', order.id, event, 'Previously queued message', '2020-01-01');
   const stats = { requests: 0, messages: 0 };
   const wa = load('../lib/evolution-notifications.ts', {
-    './store': store, './notification-queue': queue,
+    './store': store, './notification-queue': queue, './store-whatsapp': { noticeInstance: async () => 'mock', storeWhatsappNumber: async () => '5561996479192' },
     'cloudflare:workers': { env: { EVOLUTION_API_URL: 'https://example.invalid', EVOLUTION_API_KEY: 'mock', EVOLUTION_INSTANCE: 'mock' }, waitUntil: task => pending.push(task) },
     './event-schedule': { isEventReminder: () => false },
   }, { URL, Date, AbortSignal, console, fetch: async url => {

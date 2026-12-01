@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Ban, CalendarClock, Inbox, Pause, Play, Plus, QrCode, RefreshCw, Send, SlidersHorizontal, Smartphone, Trash2, Users, X } from "lucide-react";
+import { Ban, BellRing, CalendarClock, Inbox, Pause, Play, Plus, QrCode, RefreshCw, Send, SlidersHorizontal, Smartphone, Trash2, Users, X } from "lucide-react";
 import { broadcastLimits, defaultBroadcastVersions, fillMessage, parseContactList } from "@/lib/broadcast-text";
 import BroadcastImport from "./broadcast-import";
 
@@ -171,7 +171,7 @@ export default function AdminBroadcasts() {
     if (result.recommended && result.hardMax) setCaps({ recommended: result.recommended, hardMax: result.hardMax });
     // Padrão: um número conectado que não seja o da loja, para os convites não arriscarem os avisos de pedido.
     setInstance(current => current && result.numbers.some(n => n.name === current) ? current
-      : (result.numbers.find(n => !n.store && n.state === "open") ?? result.numbers.find(n => n.state === "open") ?? result.numbers[0])?.name ?? "");
+      : result.numbers.find(n => !n.store && n.state === "open")?.name ?? "");
   }, []);
   useEffect(() => {
     const initial = window.setTimeout(() => {
@@ -218,8 +218,7 @@ export default function AdminBroadcasts() {
   const start = () => run("start", async () => {
     const who = selectedNumber ? `${selectedNumber.profileName || selectedNumber.name}${selectedNumber.number ? ` (${prettyPhone(selectedNumber.number)})` : ""}` : instance;
     const when = schedule.startsAt ? `a partir de ${time(fromLocalInput(schedule.startsAt)!)}` : "a partir de agora";
-    const storeWarning = selectedNumber?.store ? "\n\nAtenção: este é o número da loja, que manda os avisos de pedido." : "";
-    if (!window.confirm(`Enviar para ${plural(recipientsCount, "pessoa", "pessoas")} pelo número ${who}, ${when}?\n\nDas ${schedule.hourFrom}h às ${schedule.hourTo}h, até ${schedule.dailyMax} por dia${plan ? `, terminando por volta de ${dayName(plan.end)}` : ""}.${storeWarning}`)) return;
+    if (!window.confirm(`Enviar para ${plural(recipientsCount, "pessoa", "pessoas")} pelo número ${who}, ${when}?\n\nDas ${schedule.hourFrom}h às ${schedule.hourTo}h, até ${schedule.dailyMax} por dia${plan ? `, terminando por volta de ${dayName(plan.end)}` : ""}.`)) return;
     const result = await request<{ total: number; skippedContacted: number; leftForLater: number }>("/api/admin/broadcasts", { method: "POST", body: JSON.stringify({
       name, list, listIds: chosenLists, versions, footer, instance, skipContacted, limit: limitOn ? limit : undefined, settings: settingsBody(schedule),
     }) });
@@ -293,6 +292,12 @@ export default function AdminBroadcasts() {
     setLimitDraft(d => { const next = { ...d }; delete next[item.name]; return next; });
     return `Limite de "${item.profileName || item.name}" agora é ${dailyMax} por dia.`;
   }, loadNumbers);
+  const setNoticeNumber = (item: WhatsappNumber) => run("number-" + item.name, async () => {
+    const label = `${item.profileName || item.name}${item.number ? ` (${prettyPhone(item.number)})` : ""}`;
+    if (!window.confirm(`Usar ${label} para os avisos de pedido?\n\nOs clientes passam a receber os avisos por ele, e a página do pedido mostra este número para falar com a equipe.\n\nEle deixa de mandar convites: envios que estavam nele ficam pausados.`)) return;
+    await request("/api/admin/broadcasts/numbers", { method: "POST", body: JSON.stringify({ action: "notices", name: item.name }) });
+    return `Pronto: os avisos de pedido agora saem por ${label}.`;
+  }, async () => { await Promise.all([loadNumbers(), load()]); });
   const removeNumber = (item: WhatsappNumber) => run("number-" + item.name, async () => {
     if (!window.confirm(`Desconectar e remover o número "${item.name}" da Evolution? Para usar de novo será preciso ler o QR.`)) return;
     await request("/api/admin/broadcasts/numbers", { method: "POST", body: JSON.stringify({ action: "remove", name: item.name }) });
@@ -300,7 +305,7 @@ export default function AdminBroadcasts() {
   }, loadNumbers);
 
   const example = pastedSendable[0]?.name || parsed.contacts[0]?.name || "Maria";
-  const numberLabel = (n: WhatsappNumber) => `${n.profileName || n.name}${n.number ? ` · ${prettyPhone(n.number)}` : ""}${n.store ? " · número da loja" : ""}${n.state === "open" ? "" : " · desconectado"}`;
+  const numberLabel = (n: WhatsappNumber) => `${n.profileName || n.name}${n.number ? ` · ${prettyPhone(n.number)}` : ""}${n.store ? " · avisos de pedido (não manda convites)" : ""}${n.state === "open" ? "" : " · desconectado"}`;
   const active = data?.campaigns.filter(c => c.state === "sending" || c.state === "paused") ?? [];
   const scheduled = active.filter(c => c.state === "sending" && c.starts_at && Date.parse(c.starts_at) > now).length;
   const sentTodayTotal = Object.values(data?.sentToday ?? {}).reduce((a, b) => a + b, 0);
@@ -383,10 +388,11 @@ export default function AdminBroadcasts() {
         <label className="broadcast-field">Sai pelo número
           <select value={instance} onChange={e => setInstance(e.target.value)}>
             {!numbers.length && <option value="">Nenhum número disponível</option>}
-            {numbers.map(n => <option key={n.name} value={n.name} disabled={n.state !== "open"}>{numberLabel(n)}</option>)}
+            {!numbers.some(n => !n.store && n.state === "open") && <option value="">Conecte um número só para convites na aba Números</option>}
+            {numbers.map(n => <option key={n.name} value={n.name} disabled={n.store || n.state !== "open"}>{numberLabel(n)}</option>)}
           </select>
         </label>
-        {selectedNumber?.store && <p className="broadcast-error">Este é o número da loja. Se ele for bloqueado, os avisos de pedido também param. Prefira outro número para convites.</p>}
+        <small className="broadcast-panel-help">O número dos avisos de pedido nunca manda convites. Se um número cair, os envios dele pausam sozinhos.</small>
         <div className="broadcast-field"><span>Listas</span>
           {lists.length ? <div className="broadcast-list-choices">{lists.map(saved => <label key={saved.id} className={chosenLists.includes(saved.id) ? "is-on" : ""}>
             <input type="checkbox" checked={chosenLists.includes(saved.id)} onChange={e => setChosenLists(ids => e.target.checked ? [...ids, saved.id] : ids.filter(id => id !== saved.id))} />
@@ -477,13 +483,14 @@ export default function AdminBroadcasts() {
     {currentTab === "numeros" && <div className="admin-panel broadcast-numbers-panel">
       <div className="broadcast-panel-head"><h3><Smartphone size={18} /> Números de WhatsApp</h3>
         <button type="button" className="broadcast-icon-button" onClick={() => loadNumbers().catch(f => setNumbersError(f.message))} title="Atualizar"><RefreshCw size={15} /> Atualizar</button></div>
-      <p className="broadcast-panel-help">Cada número conectado na Evolution pode mandar convites, com limite próprio por dia (recomendado: até {caps.recommended}). Use um número diferente do da loja para não arriscar os avisos de pedido.</p>
+      <p className="broadcast-panel-help">Um número manda os <b>avisos de pedido</b> para os clientes e nunca manda convites. Os outros mandam convites, com limite próprio por dia (recomendado: até {caps.recommended}). Para trocar o número dos avisos, conecte o novo e toque em &quot;Usar para avisos de pedido&quot;.</p>
+      {numbers.some(n => n.store && n.state !== "open") && <p className="broadcast-error">O número dos avisos de pedido está desconectado: os clientes não estão recebendo os avisos. Reconecte ele ou passe os avisos para outro número conectado.</p>}
       {numbersError && <p className="broadcast-error">{numbersError}</p>}
       <div className="broadcast-number-grid">{numbers.map(n => <div className={`broadcast-number ${n.state === "open" ? "is-open" : "is-closed"}`} key={n.name}>
         <div><strong>{n.profileName || n.name}</strong><small>{n.number ? prettyPhone(n.number) : "sem número ainda"} · {n.name}</small></div>
         <div className="broadcast-number-tags">
           <span className={`number-state ${n.state === "open" ? "is-open" : ""}`}>{n.state === "open" ? "Conectado" : n.state === "connecting" ? "Aguardando QR" : "Desconectado"}</span>
-          {n.store && <span className="number-store">Loja · avisos de pedido</span>}
+          {n.store && <span className="number-store">Avisos de pedido</span>}
           <span className={`number-today${(data?.sentToday[n.name] ?? 0) >= n.dailyMax ? " is-full" : ""}`}>{data?.sentToday[n.name] ?? 0}/{n.dailyMax} hoje</span>
         </div>
         <div className="broadcast-number-limit">
@@ -493,6 +500,7 @@ export default function AdminBroadcasts() {
         </div>
         <div className="broadcast-actions">
           {n.state !== "open" && <button type="button" disabled={Boolean(busy)} onClick={() => connect(n.name, false)}><QrCode size={15} /> Conectar</button>}
+          {!n.store && n.state === "open" && <button type="button" disabled={Boolean(busy)} onClick={() => setNoticeNumber(n)}><BellRing size={15} /> Usar para avisos de pedido</button>}
           {!n.store && <button type="button" className="danger" disabled={Boolean(busy)} onClick={() => removeNumber(n)}><Trash2 size={15} /> Remover</button>}
         </div>
       </div>)}</div>

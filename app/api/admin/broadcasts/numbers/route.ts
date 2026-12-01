@@ -1,6 +1,6 @@
 import { adminOnly, json, sameOrigin } from "@/lib/store";
 import { normalizePhone } from "@/lib/broadcast-text";
-import { broadcastPace, broadcastsEnabled, connectWhatsappNumber, createWhatsappNumber, listWhatsappNumbers, numberLimits, removeWhatsappNumber, setNumberLimit, validInstanceName, whatsappState } from "@/lib/broadcasts";
+import { broadcastPace, broadcastsEnabled, connectWhatsappNumber, createWhatsappNumber, listWhatsappNumbers, numberLimits, removeWhatsappNumber, setNumberLimit, setNoticeNumber, validInstanceName, whatsappState } from "@/lib/broadcasts";
 
 // Números da Evolution que podem mandar convites: listar, conectar um novo pelo QR, ver se conectou e remover.
 export async function GET(request: Request) {
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     if (body?.action === "connect") return json(await connectWhatsappNumber(name, phone));
     if (body?.action === "state") return json({ state: await whatsappState(name) });
     if (body?.action === "remove") { await removeWhatsappNumber(name); return json({ ok: true }); }
+    if (body?.action === "notices") { await setNoticeNumber(name); return json({ ok: true }); }
     if (body?.action === "limit") { await setNumberLimit(name, typeof body.dailyMax === "number" ? body.dailyMax : NaN); return json({ ok: true }); }
     return json({ error: "Ação inválida." }, 400);
   } catch (error) { return json({ error: error instanceof Error ? error.message : "A Evolution não respondeu." }, 502); }

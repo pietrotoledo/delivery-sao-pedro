@@ -72,7 +72,7 @@ function setup(options = {}) {
     if (failPost) { failPost = false; throw Error('Simulated lost response after acceptance'); }
     return { ok: true, json: async () => ({ id: 'resend-id', key: { id: 'whatsapp-id' } }) };
   } };
-  const imports = { 'cloudflare:workers': { env }, './store': store, './notification-queue': queue, './event-schedule': schedule };
+  const imports = { './store-whatsapp': { noticeInstance: async () => 'mock', storeWhatsappNumber: async () => '5561996479192' }, 'cloudflare:workers': { env }, './store': store, './notification-queue': queue, './event-schedule': schedule };
   const wa = load('../lib/evolution-notifications.ts', imports, extra);
   const email = load('../lib/email-notifications.ts', { ...imports, './evolution-notifications': wa }, extra);
   const combined = load('../lib/order-notifications.ts', { './evolution-notifications': wa, './email-notifications': email });

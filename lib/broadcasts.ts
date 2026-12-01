@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { configuredStoreInstance, noticeInstance, saveNoticeInstance } from "./store-whatsapp";
 import { db } from "./store";
 import { messageFor, normalizePhone, type BroadcastContact } from "./broadcast-text";
 
@@ -53,8 +54,10 @@ function evolution() {
   // No ar só https (túnel). Rodando no PC, aceita a Evolution local em http://127.0.0.1.
   try { const url = new URL(base); return url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)) ? { base, key } : null; } catch { return null; }
 }
-export const storeInstance = () => env.EVOLUTION_INSTANCE?.trim() || "";
-export const broadcastsEnabled = () => Boolean(evolution() && storeInstance());
+/** Número que manda os avisos de pedido. Ele nunca manda convites. */
+export const storeInstance = noticeInstance;
+export const broadcastsEnabled = () => Boolean(evolution() && configuredStoreInstance());
+const storeOnly = "O número dos avisos de pedido não manda convites: se ele for bloqueado, os clientes param de receber os avisos. Conecte outro número na aba Números.";
 export const validInstanceName = (name: unknown): name is string => typeof name === "string" && /^[a-z0-9][a-z0-9_-]{1,39}$/i.test(name);
 
 async function call(path: string, init: { method?: string; body?: unknown } = {}) {
@@ -71,13 +74,13 @@ const at = (instance: string) => encodeURIComponent(instance);
 
 /** Números (instâncias) cadastrados na Evolution, sem o token de cada um. */
 export async function listWhatsappNumbers(): Promise<WhatsappNumber[]> {
-  const result = await call("/instance/fetchInstances");
+  const [result, store] = await Promise.all([call("/instance/fetchInstances"), storeInstance()]);
   const rows = (Array.isArray(result) ? result : []) as Record<string, unknown>[];
   return rows.map(row => {
     const item = (row.instance ?? row) as Record<string, unknown>;
     const name = String(item.name ?? item.instanceName ?? "");
     const owner = String(item.ownerJid ?? item.owner ?? item.number ?? "").replace(/\D/g, "");
-    return { name, state: String(item.connectionStatus ?? item.status ?? "close"), number: owner, profileName: String(item.profileName ?? ""), store: name === storeInstance() };
+    return { name, state: String(item.connectionStatus ?? item.status ?? "close"), number: owner, profileName: String(item.profileName ?? ""), store: name === store };
   }).filter(item => validInstanceName(item.name)).sort((a, b) => Number(b.store) - Number(a.store) || a.name.localeCompare(b.name));
 }
 
@@ -106,9 +109,20 @@ export async function whatsappState(name: string) {
   catch { return "close"; }
 }
 
+/** Passa os avisos de pedido para outro número conectado. Convites que estavam nele ficam pausados. */
+export async function setNoticeNumber(name: string) {
+  const number = (await listWhatsappNumbers()).find(item => item.name === name);
+  if (!number) throw new Error("Esse número não existe mais na Evolution. Atualize a tela.");
+  if (number.state !== "open") throw new Error("Conecte o número (ler o QR) antes de usar para os avisos de pedido.");
+  await ensureBroadcastSchema();
+  await db().prepare(`UPDATE broadcast_campaigns SET state='paused',last_error=?,updated_at=? WHERE state='sending' AND ${instanceOf.replace("c.", "")}=?`)
+    .bind(`Pausado: "${name}" passou a mandar os avisos de pedido e não manda mais convites.`, new Date().toISOString(), await storeInstance(), name).run();
+  await saveNoticeInstance(name, number.number ? normalizePhone(number.number) : null);
+}
+
 /** Desconecta e apaga um número da Evolution. O número da loja nunca sai por aqui. */
 export async function removeWhatsappNumber(name: string) {
-  if (name === storeInstance()) throw new Error("O número da loja manda os avisos de pedido e não pode ser removido por aqui.");
+  if (name === await storeInstance()) throw new Error("Este número manda os avisos de pedido e não pode ser removido. Escolha outro para os avisos antes.");
   await ensureBroadcastSchema();
   const active = await db().prepare("SELECT COUNT(*) AS n FROM broadcast_campaigns WHERE instance=? AND state IN ('sending','paused')").bind(name).first<{ n: number }>();
   if (active?.n) throw new Error("Há envios em andamento por esse número. Cancele ou conclua antes de remover.");
@@ -127,6 +141,7 @@ async function sendText(instance: string, phone: string, text: string) {
 }
 
 export async function sendBroadcastTest(instance: string, phone: string, text: string) {
+  if (instance === await storeInstance()) throw new Error(storeOnly);
   if (await whatsappState(instance) !== "open") throw new Error("Esse número está desconectado agora. Conecte pelo QR antes de testar.");
   await sendText(instance, phone, text);
 }
@@ -316,6 +331,7 @@ async function alreadyContacted(phones: string[]) {
 
 export async function createCampaign(name: string, versions: string[], footer: boolean, contacts: BroadcastContact[], instance: string, skipContacted = false, settings: CampaignSettings = defaultSettings, limit?: number) {
   await ensureBroadcastSchema();
+  if (instance === await storeInstance()) throw new Error(storeOnly);
   const optouts = new Set((await db().prepare("SELECT phone FROM broadcast_optouts").all<{ phone: string }>()).results.map(r => r.phone));
   const contacted = skipContacted ? await alreadyContacted(contacts.map(c => c.phone)) : new Set<string>();
   const allowed = contacts.filter(c => !optouts.has(c.phone));
@@ -337,23 +353,24 @@ export async function createCampaign(name: string, versions: string[], footer: b
 async function sentTodayBy(instance: string) {
   const { dayStart } = localNow();
   return (await db().prepare(`SELECT COUNT(*) AS n FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
-    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? AND ${instanceOf}=?`).bind(dayStart, storeInstance(), instance).first<{ n: number }>())?.n ?? 0;
+    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? AND ${instanceOf}=?`).bind(dayStart, await storeInstance(), instance).first<{ n: number }>())?.n ?? 0;
 }
 
 export async function listCampaigns() {
   await ensureBroadcastSchema();
+  const store = await storeInstance();
   const campaigns = (await db().prepare("SELECT * FROM broadcast_campaigns ORDER BY created_at DESC LIMIT 20").all<Campaign>()).results;
   const counts = (await db().prepare("SELECT campaign_id,state,COUNT(*) AS n FROM broadcast_recipients GROUP BY campaign_id,state").all<{ campaign_id: string; state: string; n: number }>()).results;
   const { dayStart } = localNow();
   const today = (await db().prepare(`SELECT ${instanceOf} AS instance, COUNT(*) AS n FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id=r.campaign_id
-    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? GROUP BY 1`).bind(storeInstance(), dayStart).all<{ instance: string; n: number }>()).results;
+    WHERE r.state IN ('sent','uncertain') AND r.sent_at>=? GROUP BY 1`).bind(store, dayStart).all<{ instance: string; n: number }>()).results;
   const optouts = (await db().prepare("SELECT phone FROM broadcast_optouts ORDER BY created_at DESC").all<{ phone: string }>()).results.map(r => r.phone);
   const campaignToday = (await db().prepare("SELECT campaign_id, COUNT(*) AS n FROM broadcast_recipients WHERE state IN ('sent','uncertain') AND sent_at>=? GROUP BY campaign_id")
     .bind(dayStart).all<{ campaign_id: string; n: number }>()).results;
   return {
-    campaigns: campaigns.map(c => ({ ...c, instance: c.instance ?? storeInstance(), today: campaignToday.find(r => r.campaign_id === c.id)?.n ?? 0,
+    campaigns: campaigns.map(c => ({ ...c, instance: c.instance ?? store, today: campaignToday.find(r => r.campaign_id === c.id)?.n ?? 0,
       hour_from: c.hour_from ?? defaultSettings.hourFrom, hour_to: c.hour_to ?? defaultSettings.hourTo, daily_max: c.daily_max ?? defaultSettings.dailyMax, slow: c.slow ?? 0, versions: JSON.parse(c.versions_json) as string[], counts: Object.fromEntries(counts.filter(r => r.campaign_id === c.id).map(r => [r.state, r.n])) })),
-    sentToday: Object.fromEntries(today.map(row => [row.instance, row.n])), optouts, pace: broadcastPace, scheduleLimits, enabled: broadcastsEnabled(), storeInstance: storeInstance(),
+    sentToday: Object.fromEntries(today.map(row => [row.instance, row.n])), optouts, pace: broadcastPace, scheduleLimits, enabled: broadcastsEnabled(), storeInstance: store,
   };
 }
 
@@ -364,6 +381,11 @@ export async function recipientsOf(id: string) {
 
 export async function setCampaignState(id: string, action: "pause" | "resume" | "cancel") {
   await ensureBroadcastSchema();
+  if (action === "resume") {
+    const store = await storeInstance();
+    const campaign = await db().prepare(`SELECT ${instanceOf} AS instance FROM broadcast_campaigns c WHERE id=?`).bind(store, id).first<{ instance: string }>();
+    if (campaign?.instance === store) throw new Error(storeOnly);
+  }
   const now = new Date().toISOString();
   const query = action === "pause" ? "UPDATE broadcast_campaigns SET state='paused',updated_at=? WHERE id=? AND state='sending'"
     : action === "resume" ? "UPDATE broadcast_campaigns SET state='sending',errors=0,last_error=NULL,next_send_at=?,updated_at=? WHERE id=? AND state='paused'"
@@ -398,13 +420,15 @@ export async function processBroadcasts() {
   await ensureBroadcastSchema();
   const { hour } = localNow();
   if (hour < scheduleLimits.earliestHour || hour >= scheduleLimits.latestHour) return;
+  const store = await storeInstance();
+  await db().prepare(`UPDATE broadcast_campaigns SET state='paused',last_error=?,updated_at=? WHERE state='sending' AND ${instanceOf.replace("c.", "")}=?`)
+    .bind(`Pausado: "${store}" é o número dos avisos de pedido e não manda convites.`, new Date().toISOString(), store, store).run();
   const instances = (await db().prepare(`SELECT DISTINCT ${instanceOf} AS instance FROM broadcast_campaigns c WHERE c.state='sending' AND (c.starts_at IS NULL OR c.starts_at<=?)`)
-    .bind(storeInstance(), new Date().toISOString()).all<{ instance: string }>()).results.map(row => row.instance);
-  await Promise.all(instances.map(instance => processInstance(instance).catch(error => console.error(`Falha nos convites de ${instance}`, error))));
+    .bind(store, new Date().toISOString()).all<{ instance: string }>()).results.map(row => row.instance).filter(instance => instance !== store);
+  await Promise.all(instances.map(instance => processInstance(instance, store).catch(error => console.error(`Falha nos convites de ${instance}`, error))));
 }
 
-async function processInstance(instance: string) {
-  const isStore = instance === storeInstance();
+async function processInstance(instance: string, store: string) {
   let waited = false;
   for (let round = 0; round < broadcastPace.perRun; round++) {
     // O primeiro envio deste número que já começou, está no horário dele e ainda não bateu o teto do dia.
@@ -413,7 +437,7 @@ async function processInstance(instance: string) {
         AND (c.starts_at IS NULL OR c.starts_at<=?) AND ? >= COALESCE(c.hour_from, ?) AND ? < COALESCE(c.hour_to, ?)
         AND (SELECT COUNT(*) FROM broadcast_recipients r WHERE r.campaign_id=c.id AND r.state IN ('sent','uncertain') AND r.sent_at>=?) < COALESCE(c.daily_max, ?)
       ORDER BY c.created_at LIMIT 1`)
-      .bind(storeInstance(), instance, new Date().toISOString(), hour, defaultSettings.hourFrom, hour, defaultSettings.hourTo, dayStart, defaultSettings.dailyMax).first<Campaign>();
+      .bind(store, instance, new Date().toISOString(), hour, defaultSettings.hourFrom, hour, defaultSettings.hourTo, dayStart, defaultSettings.dailyMax).first<Campaign>();
     if (!campaign) return;
     if (await sentTodayBy(instance) >= await numberLimit(instance)) return;
 
@@ -422,16 +446,11 @@ async function processInstance(instance: string) {
       if (waited || due > broadcastPace.maxWaitInRunSeconds * 1000) return;
       waited = true; await pause(due);
     }
-    if (isStore) {
-      // Avisos de pedido primeiro; e um respiro de 1 minuto depois de qualquer aviso enviado.
-      const busy = await db().prepare(`SELECT
-          (SELECT COUNT(*) FROM order_notifications WHERE state IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) AS waiting,
-          (SELECT COUNT(*) FROM order_notifications WHERE accepted_at>?) AS recent`)
-        .bind(new Date().toISOString(), new Date(Date.now() - 60_000).toISOString()).first<{ waiting: number; recent: number }>().catch(() => null);
-      if (busy && (busy.waiting > 0 || busy.recent > 0)) return;
-    }
     if (await whatsappState(instance) !== "open") {
-      await db().prepare("UPDATE broadcast_campaigns SET last_error=?,updated_at=? WHERE id=?").bind(`O número "${instance}" está desconectado; o envio continua quando reconectar.`, new Date().toISOString(), campaign.id).run();
+      // Número caiu (pode ser restrição do WhatsApp): pausa tudo dele. Só volta quando você retomar, depois de conferir o celular.
+      const when = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Fortaleza", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date());
+      await db().prepare(`UPDATE broadcast_campaigns SET state='paused',last_error=?,updated_at=? WHERE state='sending' AND ${instanceOf.replace("c.", "")}=?`)
+        .bind(`Pausado sozinho: o número "${instance}" desconectou (${when}). Abra o WhatsApp no celular e veja se há restrição antes de retomar.`, new Date().toISOString(), store, instance).run();
       return;
     }
 

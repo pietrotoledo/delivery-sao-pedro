@@ -16,5 +16,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return await setCampaignSettings((await context.params).id, settings) ? json({ ok: true }) : json({ error: "Esse envio já terminou." }, 409);
   }
   if (action !== "pause" && action !== "resume" && action !== "cancel") return json({ error: "Ação inválida." }, 400);
-  return await setCampaignState((await context.params).id, action) ? json({ ok: true }) : json({ error: "Esse envio não pode mudar para esse estado." }, 409);
+  try {
+    return await setCampaignState((await context.params).id, action) ? json({ ok: true }) : json({ error: "Esse envio não pode mudar para esse estado." }, 409);
+  } catch (error) { return json({ error: error instanceof Error ? error.message : "Não foi possível mudar o envio." }, 400); }
 }
