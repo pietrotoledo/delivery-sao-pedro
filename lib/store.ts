@@ -47,206 +47,29 @@ export function db() {
 
 let schemaPromise: Promise<void> | undefined;
 
+// Assinatura das migrações: muda sozinha quando o código abaixo (ou o cardápio padrão) muda num deploy.
+function schemaVersion() {
+  const text = runMigrations.toString() + JSON.stringify(menu);
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = (hash * 33 + text.charCodeAt(i)) >>> 0;
+  return `${hash.toString(36)}-${text.length}`;
+}
+
+/**
+ * Cria e atualiza as tabelas. São ~35 idas ao banco em sequência (~3 s), então só roda quando a assinatura
+ * guardada em schema_meta é diferente da deste deploy. Num servidor recém-iniciado, basta uma consulta.
+ */
 export async function ensureSchema() {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       const database = db();
-      await database.prepare(`CREATE TABLE IF NOT EXISTS orders (
-        id text PRIMARY KEY NOT NULL, request_key text, request_hash text, created_at text NOT NULL, updated_at text NOT NULL,
-        name text NOT NULL, phone text NOT NULL, email text, method text NOT NULL,
-        neighborhood text, address text, notes text, items_json text NOT NULL,
-        burger_count integer NOT NULL, subtotal integer NOT NULL, delivery_fee integer,
-        total integer, status text NOT NULL, payment_mode text, checkout_url text,
-        invoice_slug text, transaction_nsu text, paid_at text, payment_note text, refund_note text,
-        contact_deleted_at text, whatsapp_opt_in integer NOT NULL DEFAULT 0, handoff_confirmed_at text,
-        handoff_attempts integer NOT NULL DEFAULT 0, handoff_locked_until text, handoff_note text
-      )`).run();
-      const columns = await database.prepare("PRAGMA table_info(orders)").all<{name:string}>();
-      if (!columns.results?.some(column => column.name === "request_key")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN request_key text").run();
-      }
-      if (!columns.results?.some(column => column.name === "request_hash")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN request_hash text").run();
-      }
-      await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS orders_request_key ON orders(request_key)").run();
-      if (!columns.results?.some(column => column.name === "email")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN email text").run();
-      }
-      if (!columns.results?.some(column => column.name === "payment_note")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN payment_note text").run();
-      }
-      if (!columns.results?.some(column => column.name === "contact_deleted_at")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN contact_deleted_at text").run();
-      }
-      if (!columns.results?.some(column => column.name === "whatsapp_opt_in")) {
-        await database.prepare("ALTER TABLE orders ADD COLUMN whatsapp_opt_in integer NOT NULL DEFAULT 0").run();
-      }
-      for (const [name, definition] of [
-        ["handoff_confirmed_at", "text"],
-        ["handoff_attempts", "integer NOT NULL DEFAULT 0"],
-        ["handoff_locked_until", "text"],
-        ["handoff_note", "text"],
-        ["event_day", `text NOT NULL DEFAULT '${defaultEventDay}'`],
-        // Nota impressa: quando saiu pela última vez e quantas vezes, para a equipe não imprimir duas vezes.
-        ["printed_at", "text"],
-        ["print_count", "integer NOT NULL DEFAULT 0"],
-      ]) {
-        if (!columns.results?.some(column => column.name === name)) {
-          await database.prepare(`ALTER TABLE orders ADD COLUMN ${name} ${definition}`).run();
-        }
-      }
-      await database.prepare(`CREATE TABLE IF NOT EXISTS order_notifications (
-        id text PRIMARY KEY NOT NULL, order_id text NOT NULL, event text NOT NULL,
-        message text NOT NULL, state text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0,
-        next_attempt_at text, last_error text, accepted_at text, updated_at text NOT NULL,
-        UNIQUE(order_id, event)
-      )`).run();
-      await database.prepare(`CREATE TABLE IF NOT EXISTS email_notifications (
-        id text PRIMARY KEY NOT NULL, order_id text NOT NULL, event text NOT NULL,
-        subject text NOT NULL, message text NOT NULL, state text NOT NULL DEFAULT 'pending',
-        attempts integer NOT NULL DEFAULT 0, next_attempt_at text, last_error text,
-        accepted_at text, updated_at text NOT NULL, UNIQUE(order_id, event)
-      )`).run();
-      await database.prepare(`CREATE TABLE IF NOT EXISTS settings (
-        id integer PRIMARY KEY NOT NULL, capacity integer DEFAULT 100 NOT NULL,
-        paused integer DEFAULT false NOT NULL
-      )`).run();
-      const settingsColumns = await database.prepare("PRAGMA table_info(settings)").all<{name:string}>();
-      if (!settingsColumns.results?.some(column => column.name === "current_day")) {
-        await database.prepare(`ALTER TABLE settings ADD COLUMN current_day text NOT NULL DEFAULT '${defaultEventDay}'`).run();
-      }
-      // Limite de hambúrgueres guardado por dia, para o relatório de cada noite.
-      await database.prepare("CREATE TABLE IF NOT EXISTS event_days (day text PRIMARY KEY NOT NULL, capacity integer NOT NULL, opened_at text NOT NULL)").run();
-      await database.prepare("CREATE INDEX IF NOT EXISTS orders_event_day ON orders(event_day)").run();
-      // Pedidos da primeira noite (30/10) ganharam o dia padrão quando a coluna event_day foi criada.
-      // Tudo que foi criado antes de novembro (horário de João Pessoa) pertence a 30/10, não a 3/12.
-      await database.prepare(`UPDATE orders SET event_day = ? WHERE event_day = ? AND created_at < ?`).bind(pastEventDay, defaultEventDay, pastEventCutoff).run();
-      await database.prepare(`INSERT INTO event_days (day,capacity,opened_at)
-        SELECT ?, COALESCE((SELECT capacity FROM settings WHERE id = 1),100), ? WHERE EXISTS (SELECT 1 FROM orders WHERE event_day = ?)
-        ON CONFLICT(day) DO NOTHING`).bind(pastEventDay, pastEventCutoff, pastEventDay).run();
-      await database.prepare(`CREATE TABLE IF NOT EXISTS products (
-        id text PRIMARY KEY NOT NULL, name text NOT NULL, description text NOT NULL,
-        category text NOT NULL, price integer NOT NULL, image_url text, stock integer,
-        active integer NOT NULL DEFAULT 1, sort_order integer NOT NULL DEFAULT 0,
-        ingredients_json text NOT NULL DEFAULT '[]',
-        created_at text NOT NULL, updated_at text NOT NULL
-      )`).run();
-      const productColumns = await database.prepare("PRAGMA table_info(products)").all<{name:string}>();
-      if (!productColumns.results?.some(column => column.name === "stock")) {
-        await database.prepare("ALTER TABLE products ADD COLUMN stock integer").run();
-      }
-      if (!productColumns.results?.some(column => column.name === "ingredients_json")) {
-        await database.prepare("ALTER TABLE products ADD COLUMN ingredients_json text NOT NULL DEFAULT '[]'").run();
-        await database.prepare("UPDATE products SET ingredients_json = ? WHERE id = 'classic'").bind(JSON.stringify(["Carne", "Queijo", "Alface", "Tomate", "Molho da casa"])).run();
-        await database.prepare("DELETE FROM products WHERE id = 'bacon' AND name = 'Bacon' AND price = 2700 AND description = 'Carne, queijo, bacon crocante e molho da casa.' AND image_url = '/products/bacon.webp' AND stock IS NULL AND updated_at = created_at AND EXISTS (SELECT 1 FROM products WHERE id = 'classic' AND active = 1)").run();
-        await database.prepare("UPDATE products SET active = 0 WHERE category = 'burger' AND active = 1 AND id NOT IN (SELECT id FROM products WHERE category = 'burger' AND active = 1 ORDER BY sort_order, created_at, id LIMIT 1)").run();
-      }
-      await database.prepare(`CREATE TABLE IF NOT EXISTS product_images (
-        id text PRIMARY KEY NOT NULL, mime_type text NOT NULL, base64_data text NOT NULL
-      )`).run();
-      const existing = await database.prepare("SELECT COUNT(*) AS count FROM products").first<{count:number}>();
-      if (!existing?.count) {
-        const now = new Date().toISOString();
-        for (const [index, product] of menu.entries()) {
-          await database.prepare("INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(product.id,product.name,product.description,product.category,product.price,product.imageUrl,1,(index+1)*10,JSON.stringify(includesBurger(product) ? hamburgerIngredients : []),now,now).run();
-        }
-      }
-      await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS one_active_burger ON products(category) WHERE category = 'burger' AND active = 1").run();
-      await database.prepare("CREATE TABLE IF NOT EXISTS menu_revisions (id text PRIMARY KEY NOT NULL, applied_at text NOT NULL)").run();
-      const revision = "event-menu-2026-10-v1";
-      const applied = await database.prepare("SELECT id FROM menu_revisions WHERE id = ?").bind(revision).first();
-      if (!applied) {
-        const now = new Date().toISOString();
-        const availableIds = menu.map(product => product.id);
-        const pending = "NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)";
-        await database.batch([
-          database.prepare(`UPDATE products SET active = 0, updated_at = ? WHERE id NOT IN (${availableIds.map(() => "?").join(",")}) AND ${pending}`)
-            .bind(now, ...availableIds, revision),
-          ...menu.map((product, index) => database.prepare(`INSERT INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
-            SELECT ?,?,?,?,?,?,1,?,?,?,? WHERE ${pending}
-            ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,
-              price=excluded.price,image_url=excluded.image_url,active=1,sort_order=excluded.sort_order,
-              ingredients_json=excluded.ingredients_json,updated_at=excluded.updated_at`)
-            .bind(product.id, product.name, product.description, product.category, product.price, product.imageUrl,
-              (index + 1) * 10, JSON.stringify(includesBurger(product) ? hamburgerIngredients : []), now, now, revision)),
-          database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(revision, now),
-        ]);
-      }
-      const photoRevision = "combo-photo-2026-10-v1";
+      const version = schemaVersion();
+      const current = await database.prepare("SELECT version FROM schema_meta WHERE id = 1").first<{ version: string }>().catch(() => null);
+      if (current?.version === version) return;
+      await runMigrations(database);
       await database.batch([
-        database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'combo' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind("/products/combo-azul-v2.webp", new Date().toISOString(), photoRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(photoRevision, new Date().toISOString()),
-      ]);
-      const productPhotosRevision = "product-photos-2026-10-v1";
-      await database.batch([
-        ...menu.filter(product => ["fries-small", "coke", "coke-zero", "guarana"].includes(product.id)).map(product =>
-          database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-            .bind(product.imageUrl, new Date().toISOString(), product.id, productPhotosRevision)),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(productPhotosRevision, new Date().toISOString()),
-      ]);
-      const guaranaZeroRevision = "guarana-zero-product-2026-10-v1";
-      const guaranaZeroNow = new Date().toISOString();
-      await database.batch([
-        database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
-          SELECT 'guarana-zero','Guaraná Zero','Guaraná Antarctica Zero açúcar, lata de 350 ml.','drink',
-            COALESCE((SELECT price FROM products WHERE id = 'guarana'),500),'/products/guarana-zero-azul.webp',1,65,'[]',?,?
-          WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
-          .bind(guaranaZeroNow, guaranaZeroNow, guaranaZeroRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(guaranaZeroRevision, guaranaZeroNow),
-      ]);
-      const burgerPhotoRevision = "burger-photo-2026-10-v1";
-      await database.batch([
-        database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'classic' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind("/products/hamburguer-solo-azul.webp", new Date().toISOString(), burgerPhotoRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(burgerPhotoRevision, new Date().toISOString()),
-      ]);
-      const sparklingRevision = "sparkling-water-2026-10-v1";
-      const sparklingWater = menu.find(product => product.id === "sparkling-water")!;
-      const combo = menu.find(product => product.id === "combo")!;
-      const sparklingNow = new Date().toISOString();
-      await database.batch([
-        database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
-          SELECT ?,?,?,'drink',?,?,1,80,'[]',?,? WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
-          .bind(sparklingWater.id, sparklingWater.name, sparklingWater.description, sparklingWater.price, sparklingWater.imageUrl, sparklingNow, sparklingNow, sparklingRevision),
-        database.prepare("UPDATE products SET description = ?, updated_at = ? WHERE id = 'combo' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind(combo.description, sparklingNow, sparklingRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sparklingRevision, sparklingNow),
-      ]);
-      const waterPhotoRevision = "mineral-water-photo-2026-10-v1";
-      const waterPhotoNow = new Date().toISOString();
-      await database.batch([
-        database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'water' AND image_url IS NULL AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind("/products/water.webp", waterPhotoNow, waterPhotoRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(waterPhotoRevision, waterPhotoNow),
-      ]);
-      const sweetsRevision = "sweets-kit-artisan-mayo-2026-10-v1";
-      const sweetsNow = new Date().toISOString();
-      const sweetsKit = menu.find(product => product.id === "sweets-kit")!;
-      const classicBurger = menu.find(product => product.id === "classic")!;
-      await database.batch([
-        database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
-          SELECT ?,?,?,'side',?,?,1,90,'[]',?,? WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
-          .bind(sweetsKit.id, sweetsKit.name, sweetsKit.description, sweetsKit.price, sweetsKit.imageUrl, sweetsNow, sweetsNow, sweetsRevision),
-        database.prepare("UPDATE products SET description = ?, updated_at = ? WHERE id = 'classic' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind(classicBurger.description, sweetsNow, sweetsRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sweetsRevision, sweetsNow),
-      ]);
-      const sweetsPhotoRevision = "sweets-kit-cloud-photo-2026-10-v1";
-      const sweetsPhotoNow = new Date().toISOString();
-      await database.batch([
-        database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'sweets-kit' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-          .bind(sweetsKit.imageUrl, sweetsPhotoNow, sweetsPhotoRevision),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sweetsPhotoRevision, sweetsPhotoNow),
-      ]);
-      const namesRevision = "blueck-burger-combo-names-2026-10-v1";
-      const namesNow = new Date().toISOString();
-      await database.batch([
-        ...menu.filter(product => product.id === "classic" || product.id === "combo").map(product =>
-          database.prepare("UPDATE products SET name = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
-            .bind(product.name, namesNow, product.id, namesRevision)),
-        database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(namesRevision, namesNow),
+        database.prepare("CREATE TABLE IF NOT EXISTS schema_meta (id integer PRIMARY KEY NOT NULL, version text NOT NULL, applied_at text NOT NULL)"),
+        database.prepare("INSERT INTO schema_meta (id,version,applied_at) VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, applied_at=excluded.applied_at").bind(version, new Date().toISOString()),
       ]);
     })().catch((error) => {
       schemaPromise = undefined;
@@ -254,6 +77,206 @@ export async function ensureSchema() {
     });
   }
   await schemaPromise;
+}
+
+async function runMigrations(database: ReturnType<typeof db>) {
+  await database.prepare(`CREATE TABLE IF NOT EXISTS orders (
+    id text PRIMARY KEY NOT NULL, request_key text, request_hash text, created_at text NOT NULL, updated_at text NOT NULL,
+    name text NOT NULL, phone text NOT NULL, email text, method text NOT NULL,
+    neighborhood text, address text, notes text, items_json text NOT NULL,
+    burger_count integer NOT NULL, subtotal integer NOT NULL, delivery_fee integer,
+    total integer, status text NOT NULL, payment_mode text, checkout_url text,
+    invoice_slug text, transaction_nsu text, paid_at text, payment_note text, refund_note text,
+    contact_deleted_at text, whatsapp_opt_in integer NOT NULL DEFAULT 0, handoff_confirmed_at text,
+    handoff_attempts integer NOT NULL DEFAULT 0, handoff_locked_until text, handoff_note text
+  )`).run();
+  const columns = await database.prepare("PRAGMA table_info(orders)").all<{name:string}>();
+  if (!columns.results?.some(column => column.name === "request_key")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN request_key text").run();
+  }
+  if (!columns.results?.some(column => column.name === "request_hash")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN request_hash text").run();
+  }
+  await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS orders_request_key ON orders(request_key)").run();
+  if (!columns.results?.some(column => column.name === "email")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN email text").run();
+  }
+  if (!columns.results?.some(column => column.name === "payment_note")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN payment_note text").run();
+  }
+  if (!columns.results?.some(column => column.name === "contact_deleted_at")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN contact_deleted_at text").run();
+  }
+  if (!columns.results?.some(column => column.name === "whatsapp_opt_in")) {
+    await database.prepare("ALTER TABLE orders ADD COLUMN whatsapp_opt_in integer NOT NULL DEFAULT 0").run();
+  }
+  for (const [name, definition] of [
+    ["handoff_confirmed_at", "text"],
+    ["handoff_attempts", "integer NOT NULL DEFAULT 0"],
+    ["handoff_locked_until", "text"],
+    ["handoff_note", "text"],
+    ["event_day", `text NOT NULL DEFAULT '${defaultEventDay}'`],
+    // Nota impressa: quando saiu pela última vez e quantas vezes, para a equipe não imprimir duas vezes.
+    ["printed_at", "text"],
+    ["print_count", "integer NOT NULL DEFAULT 0"],
+  ]) {
+    if (!columns.results?.some(column => column.name === name)) {
+      await database.prepare(`ALTER TABLE orders ADD COLUMN ${name} ${definition}`).run();
+    }
+  }
+  await database.prepare(`CREATE TABLE IF NOT EXISTS order_notifications (
+    id text PRIMARY KEY NOT NULL, order_id text NOT NULL, event text NOT NULL,
+    message text NOT NULL, state text NOT NULL DEFAULT 'pending', attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at text, last_error text, accepted_at text, updated_at text NOT NULL,
+    UNIQUE(order_id, event)
+  )`).run();
+  await database.prepare(`CREATE TABLE IF NOT EXISTS email_notifications (
+    id text PRIMARY KEY NOT NULL, order_id text NOT NULL, event text NOT NULL,
+    subject text NOT NULL, message text NOT NULL, state text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0, next_attempt_at text, last_error text,
+    accepted_at text, updated_at text NOT NULL, UNIQUE(order_id, event)
+  )`).run();
+  await database.prepare(`CREATE TABLE IF NOT EXISTS settings (
+    id integer PRIMARY KEY NOT NULL, capacity integer DEFAULT 100 NOT NULL,
+    paused integer DEFAULT false NOT NULL
+  )`).run();
+  const settingsColumns = await database.prepare("PRAGMA table_info(settings)").all<{name:string}>();
+  if (!settingsColumns.results?.some(column => column.name === "current_day")) {
+    await database.prepare(`ALTER TABLE settings ADD COLUMN current_day text NOT NULL DEFAULT '${defaultEventDay}'`).run();
+  }
+  // Limite de hambúrgueres guardado por dia, para o relatório de cada noite.
+  await database.prepare("CREATE TABLE IF NOT EXISTS event_days (day text PRIMARY KEY NOT NULL, capacity integer NOT NULL, opened_at text NOT NULL)").run();
+  await database.prepare("CREATE INDEX IF NOT EXISTS orders_event_day ON orders(event_day)").run();
+  // Pedidos da primeira noite (30/10) ganharam o dia padrão quando a coluna event_day foi criada.
+  // Tudo que foi criado antes de novembro (horário de João Pessoa) pertence a 30/10, não a 3/12.
+  await database.prepare(`UPDATE orders SET event_day = ? WHERE event_day = ? AND created_at < ?`).bind(pastEventDay, defaultEventDay, pastEventCutoff).run();
+  await database.prepare(`INSERT INTO event_days (day,capacity,opened_at)
+    SELECT ?, COALESCE((SELECT capacity FROM settings WHERE id = 1),100), ? WHERE EXISTS (SELECT 1 FROM orders WHERE event_day = ?)
+    ON CONFLICT(day) DO NOTHING`).bind(pastEventDay, pastEventCutoff, pastEventDay).run();
+  await database.prepare(`CREATE TABLE IF NOT EXISTS products (
+    id text PRIMARY KEY NOT NULL, name text NOT NULL, description text NOT NULL,
+    category text NOT NULL, price integer NOT NULL, image_url text, stock integer,
+    active integer NOT NULL DEFAULT 1, sort_order integer NOT NULL DEFAULT 0,
+    ingredients_json text NOT NULL DEFAULT '[]',
+    created_at text NOT NULL, updated_at text NOT NULL
+  )`).run();
+  const productColumns = await database.prepare("PRAGMA table_info(products)").all<{name:string}>();
+  if (!productColumns.results?.some(column => column.name === "stock")) {
+    await database.prepare("ALTER TABLE products ADD COLUMN stock integer").run();
+  }
+  if (!productColumns.results?.some(column => column.name === "ingredients_json")) {
+    await database.prepare("ALTER TABLE products ADD COLUMN ingredients_json text NOT NULL DEFAULT '[]'").run();
+    await database.prepare("UPDATE products SET ingredients_json = ? WHERE id = 'classic'").bind(JSON.stringify(["Carne", "Queijo", "Alface", "Tomate", "Molho da casa"])).run();
+    await database.prepare("DELETE FROM products WHERE id = 'bacon' AND name = 'Bacon' AND price = 2700 AND description = 'Carne, queijo, bacon crocante e molho da casa.' AND image_url = '/products/bacon.webp' AND stock IS NULL AND updated_at = created_at AND EXISTS (SELECT 1 FROM products WHERE id = 'classic' AND active = 1)").run();
+    await database.prepare("UPDATE products SET active = 0 WHERE category = 'burger' AND active = 1 AND id NOT IN (SELECT id FROM products WHERE category = 'burger' AND active = 1 ORDER BY sort_order, created_at, id LIMIT 1)").run();
+  }
+  await database.prepare(`CREATE TABLE IF NOT EXISTS product_images (
+    id text PRIMARY KEY NOT NULL, mime_type text NOT NULL, base64_data text NOT NULL
+  )`).run();
+  const existing = await database.prepare("SELECT COUNT(*) AS count FROM products").first<{count:number}>();
+  if (!existing?.count) {
+    const now = new Date().toISOString();
+    for (const [index, product] of menu.entries()) {
+      await database.prepare("INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(product.id,product.name,product.description,product.category,product.price,product.imageUrl,1,(index+1)*10,JSON.stringify(includesBurger(product) ? hamburgerIngredients : []),now,now).run();
+    }
+  }
+  await database.prepare("CREATE UNIQUE INDEX IF NOT EXISTS one_active_burger ON products(category) WHERE category = 'burger' AND active = 1").run();
+  await database.prepare("CREATE TABLE IF NOT EXISTS menu_revisions (id text PRIMARY KEY NOT NULL, applied_at text NOT NULL)").run();
+  const revision = "event-menu-2026-10-v1";
+  const applied = await database.prepare("SELECT id FROM menu_revisions WHERE id = ?").bind(revision).first();
+  if (!applied) {
+    const now = new Date().toISOString();
+    const availableIds = menu.map(product => product.id);
+    const pending = "NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)";
+    await database.batch([
+      database.prepare(`UPDATE products SET active = 0, updated_at = ? WHERE id NOT IN (${availableIds.map(() => "?").join(",")}) AND ${pending}`)
+        .bind(now, ...availableIds, revision),
+      ...menu.map((product, index) => database.prepare(`INSERT INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
+        SELECT ?,?,?,?,?,?,1,?,?,?,? WHERE ${pending}
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,category=excluded.category,
+          price=excluded.price,image_url=excluded.image_url,active=1,sort_order=excluded.sort_order,
+          ingredients_json=excluded.ingredients_json,updated_at=excluded.updated_at`)
+        .bind(product.id, product.name, product.description, product.category, product.price, product.imageUrl,
+          (index + 1) * 10, JSON.stringify(includesBurger(product) ? hamburgerIngredients : []), now, now, revision)),
+      database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(revision, now),
+    ]);
+  }
+  const photoRevision = "combo-photo-2026-10-v1";
+  await database.batch([
+    database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'combo' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind("/products/combo-azul-v2.webp", new Date().toISOString(), photoRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(photoRevision, new Date().toISOString()),
+  ]);
+  const productPhotosRevision = "product-photos-2026-10-v1";
+  await database.batch([
+    ...menu.filter(product => ["fries-small", "coke", "coke-zero", "guarana"].includes(product.id)).map(product =>
+      database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+        .bind(product.imageUrl, new Date().toISOString(), product.id, productPhotosRevision)),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(productPhotosRevision, new Date().toISOString()),
+  ]);
+  const guaranaZeroRevision = "guarana-zero-product-2026-10-v1";
+  const guaranaZeroNow = new Date().toISOString();
+  await database.batch([
+    database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
+      SELECT 'guarana-zero','Guaraná Zero','Guaraná Antarctica Zero açúcar, lata de 350 ml.','drink',
+        COALESCE((SELECT price FROM products WHERE id = 'guarana'),500),'/products/guarana-zero-azul.webp',1,65,'[]',?,?
+      WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
+      .bind(guaranaZeroNow, guaranaZeroNow, guaranaZeroRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(guaranaZeroRevision, guaranaZeroNow),
+  ]);
+  const burgerPhotoRevision = "burger-photo-2026-10-v1";
+  await database.batch([
+    database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'classic' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind("/products/hamburguer-solo-azul.webp", new Date().toISOString(), burgerPhotoRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(burgerPhotoRevision, new Date().toISOString()),
+  ]);
+  const sparklingRevision = "sparkling-water-2026-10-v1";
+  const sparklingWater = menu.find(product => product.id === "sparkling-water")!;
+  const combo = menu.find(product => product.id === "combo")!;
+  const sparklingNow = new Date().toISOString();
+  await database.batch([
+    database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
+      SELECT ?,?,?,'drink',?,?,1,80,'[]',?,? WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
+      .bind(sparklingWater.id, sparklingWater.name, sparklingWater.description, sparklingWater.price, sparklingWater.imageUrl, sparklingNow, sparklingNow, sparklingRevision),
+    database.prepare("UPDATE products SET description = ?, updated_at = ? WHERE id = 'combo' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind(combo.description, sparklingNow, sparklingRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sparklingRevision, sparklingNow),
+  ]);
+  const waterPhotoRevision = "mineral-water-photo-2026-10-v1";
+  const waterPhotoNow = new Date().toISOString();
+  await database.batch([
+    database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'water' AND image_url IS NULL AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind("/products/water.webp", waterPhotoNow, waterPhotoRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(waterPhotoRevision, waterPhotoNow),
+  ]);
+  const sweetsRevision = "sweets-kit-artisan-mayo-2026-10-v1";
+  const sweetsNow = new Date().toISOString();
+  const sweetsKit = menu.find(product => product.id === "sweets-kit")!;
+  const classicBurger = menu.find(product => product.id === "classic")!;
+  await database.batch([
+    database.prepare(`INSERT OR IGNORE INTO products (id,name,description,category,price,image_url,active,sort_order,ingredients_json,created_at,updated_at)
+      SELECT ?,?,?,'side',?,?,1,90,'[]',?,? WHERE NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)`)
+      .bind(sweetsKit.id, sweetsKit.name, sweetsKit.description, sweetsKit.price, sweetsKit.imageUrl, sweetsNow, sweetsNow, sweetsRevision),
+    database.prepare("UPDATE products SET description = ?, updated_at = ? WHERE id = 'classic' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind(classicBurger.description, sweetsNow, sweetsRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sweetsRevision, sweetsNow),
+  ]);
+  const sweetsPhotoRevision = "sweets-kit-cloud-photo-2026-10-v1";
+  const sweetsPhotoNow = new Date().toISOString();
+  await database.batch([
+    database.prepare("UPDATE products SET image_url = ?, updated_at = ? WHERE id = 'sweets-kit' AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+      .bind(sweetsKit.imageUrl, sweetsPhotoNow, sweetsPhotoRevision),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(sweetsPhotoRevision, sweetsPhotoNow),
+  ]);
+  const namesRevision = "blueck-burger-combo-names-2026-10-v1";
+  const namesNow = new Date().toISOString();
+  await database.batch([
+    ...menu.filter(product => product.id === "classic" || product.id === "combo").map(product =>
+      database.prepare("UPDATE products SET name = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM menu_revisions WHERE id = ?)")
+        .bind(product.name, namesNow, product.id, namesRevision)),
+    database.prepare("INSERT OR IGNORE INTO menu_revisions (id,applied_at) VALUES (?,?)").bind(namesRevision, namesNow),
+  ]);
 }
 
 export function paymentHandle() { return env.INFINITEPAY_HANDLE?.trim() || ""; }

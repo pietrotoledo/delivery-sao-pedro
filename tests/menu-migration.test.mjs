@@ -40,7 +40,9 @@ test("Atualiza banco existente com o cardápio aprovado uma única vez", async (
       } catch (error) { sqlite.exec("ROLLBACK"); throw error; }
     },
   };
+  // Cada "deploy" simulado aqui reaplica as migrações: apaga a assinatura que faria o servidor pular essa etapa.
   function loadStore() {
+    try { sqlite.exec("DELETE FROM schema_meta"); } catch { /* banco novo, ainda sem a tabela */ }
     const context = { exports: {}, require(name) {
       if (name === "cloudflare:workers") return { env: { DB: database } };
       if (name === "./menu-options") return menuOptions;
@@ -126,4 +128,38 @@ test("Pedido mostra o refrigerante e a personalização de cada combo", () => {
   const labels = orderItemLabels({name: "Combo da noite", quantity: 2, unitRemovals: [["Maionese"], []], unitDrinks: ["Guaraná", "Coca-Cola Zero"]});
   assert.match(labels[0], /sem maionese.*Guaraná/);
   assert.match(labels[1], /completo.*Coca-Cola Zero/);
+});
+
+test('Servidor recém-iniciado pula as migrações quando o banco já está na versão deste código', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const sqlite = new DatabaseSync(':memory:');
+  let queries = 0;
+  const statement = (sql, args) => ({
+    bind(...next) { return statement(sql, next); },
+    async run() { queries++; const r = sqlite.prepare(sql).run(...(args ?? [])); return { meta: { changes: Number(r.changes) } }; },
+    async all() { queries++; return { results: sqlite.prepare(sql).all(...(args ?? [])) }; },
+    async first() { queries++; return sqlite.prepare(sql).get(...(args ?? [])) ?? null; },
+  });
+  const database = { prepare: sql => statement(sql), async batch(list) { const out = []; for (const s of list) out.push(await s.run()); return out; } };
+  const ts = (await import('typescript')).default;
+  const { readFileSync } = await import('node:fs');
+  const vm = (await import('node:vm')).default;
+  const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const load = (source, require) => { const context = { exports: {}, require }; vm.runInNewContext(source, context); return context.exports; };
+  const menuOptions = load(compile('../lib/menu-options.ts'), () => ({}));
+  const stockRules = load(compile('../lib/stock-rules.ts'), () => ({}));
+  const storeSource = compile('../lib/store.ts');
+  const require = name => {
+    if (name === 'cloudflare:workers') return { env: { DB: database } };
+    if (name === './menu-options') return menuOptions;
+    if (name === './stock-rules') return stockRules;
+    if (name === './admin-session') return {};
+    throw new Error(name);
+  };
+  await load(storeSource, require).ensureSchema();
+  const firstBoot = queries;
+  queries = 0;
+  await load(storeSource, require).ensureSchema();
+  assert.ok(firstBoot > 20, `primeira vez faz as migrações (${firstBoot} consultas)`);
+  assert.equal(queries, 1, 'servidor novo confere a versão com uma consulta só');
 });
