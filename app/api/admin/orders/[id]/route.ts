@@ -2,6 +2,8 @@ import { createCheckout } from "@/lib/payment";
 import { adminOnly, db, getOrder, json, paymentHandle, sameOrigin } from "@/lib/store";
 import { scheduleOrderNotifications, type OrderNotice } from "@/lib/order-notifications";
 import { restoreStockStatements, takeStockStatements } from "@/lib/stock";
+import { deliveryAreas } from "@/lib/delivery-areas";
+import { brazilianMobileError, normalizeBrazilianMobile } from "@/lib/phone";
 
 const statuses = ["paid","preparing","ready","out_for_delivery"];
 
@@ -10,9 +12,28 @@ export async function PATCH(request: Request, context: {params:Promise<{id:strin
   const {id} = await context.params;
   const order = await getOrder(id);
   if (!order) return json({error:"Pedido não encontrado."},404);
-  const body = await request.json() as {action?:string;fee?:number;status?:string;note?:string};
+  const body = await request.json() as {action?:string;fee?:number;status?:string;note?:string;name?:string;phone?:string;method?:string;neighborhood?:string;address?:string;notes?:string};
   const now = new Date().toISOString();
-  if (body.action === "quote") {
+  if (body.action === "edit") {
+    // Correção feita pela equipe: dados do cliente e retirada/entrega. Valores e pagamento não mudam.
+    const name = String(body.name ?? "").trim().slice(0,100);
+    const phone = normalizeBrazilianMobile(body.phone);
+    const method = body.method === "delivery" ? "delivery" : body.method === "pickup" ? "pickup" : null;
+    const neighborhood = method === "delivery" ? deliveryAreas.find(area => area.name === String(body.neighborhood ?? "").trim())?.name ?? null : null;
+    const address = method === "delivery" ? String(body.address ?? "").trim().replace(/\s+/g," ").slice(0,220) : null;
+    const notes = String(body.notes ?? "").trim().slice(0,300) || null;
+    if (name.length < 3) return json({error:"Informe um nome com pelo menos 3 caracteres."},400);
+    if (!phone) return json({error:brazilianMobileError(body.phone)},400);
+    if (!method) return json({error:"Escolha retirada ou delivery."},400);
+    if (method === "delivery" && (!neighborhood || !address || address.length < 8)) return json({error:"Escolha um bairro atendido e informe o endereço completo."},400);
+    if (["completed","refunded"].includes(order.status)) return json({error:"Pedido concluído ou devolvido não pode ser editado."},400);
+    if (method === "pickup" && order.status === "out_for_delivery") return json({error:"Este pedido já saiu para entrega. Volte a etapa antes de trocar para retirada."},400);
+    const changed = await db().prepare("UPDATE orders SET name=?,phone=?,method=?,neighborhood=?,address=?,notes=?,updated_at=? WHERE id=? AND status NOT IN ('completed','refunded')")
+      .bind(name,phone,method,neighborhood,address,notes,now,id).run();
+    if (!changed.meta.changes) return json({error:"Este pedido já mudou. Recarregue o painel."},409);
+    // Virou retirada: sai da rota do entregador (a tabela só existe depois da primeira rota).
+    if (method === "pickup") await db().prepare("DELETE FROM delivery_route_orders WHERE order_id=?").bind(id).run().catch(() => undefined);
+  } else if (body.action === "quote") {
     if (order.method !== "delivery" || order.paid_at || order.checkout_url || !Number.isInteger(body.fee) || body.fee! < 0 || body.fee! > 10000) return json({error:"Taxa inválida."},400);
     // Pedido expirado já devolveu o estoque: reabrir aqui faria o estoque voltar duas vezes na próxima expiração.
     const quoted = await db().prepare("UPDATE orders SET delivery_fee=?,total=?,status='ready_for_payment',updated_at=? WHERE id=? AND paid_at IS NULL AND checkout_url IS NULL AND status IN ('ready_for_payment','awaiting_payment')")

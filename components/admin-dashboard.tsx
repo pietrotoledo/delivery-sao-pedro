@@ -7,6 +7,7 @@ import { ArrowRight, ArrowUpRight, CirclePause, Clock3, Columns3, ContactRound, 
 import { orderItemLabels } from "@/lib/order-item-labels";
 import { eventLocation } from "@/lib/event-location";
 import { addressWithNeighborhood } from "@/lib/delivery-links";
+import { deliveryAreas, deliveryFeeFor } from "@/lib/delivery-areas";
 import { requestJson, singleFlight } from "@/lib/client-request";
 import { formatBrazilianMobile } from "@/lib/phone";
 import BrandAvatar from "./brand-avatar";
@@ -90,6 +91,7 @@ export default function AdminDashboard({ view = "orders" }: { view?: "orders" | 
   const [password, setPassword] = useState("");
   const [feeInputs, setFeeInputs] = useState<Record<string, string>>({});
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string; phone: string; method: "pickup" | "delivery"; neighborhood: string; address: string; notes: string } | null>(null);
   const lastServerCapacity = useRef<number | undefined>(undefined);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const dayRef = useRef<string | null>(null);
@@ -235,8 +237,20 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
       });
       if (!response.ok) throw new Error(result.error || "Falha ao atualizar.");
       await load(true);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "Falha ao atualizar."); }
+      return true;
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Falha ao atualizar."); return false; }
     finally { setBusyOrderId(null); }
+  }
+
+  function startEdit(order: Order) {
+    setEditing({ id: order.id, name: order.name, phone: displayPhone(order.phone), method: order.method === "delivery" ? "delivery" : "pickup", neighborhood: order.neighborhood ?? "", address: order.address ?? "", notes: order.notes ?? "" });
+  }
+
+  async function saveEdit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    const { id, ...fields } = editing;
+    if (await orderAction(id, { action: "edit", ...fields })) setEditing(null);
   }
 
   async function deleteOrder(order: Order) {
@@ -422,7 +436,23 @@ O site passa a mostrar essa data e o contador recomeça do zero. Os pedidos de $
                   {steps.map((step, index) => <span key={step} className={index < steps.indexOf(order.status) ? "done" : index === steps.indexOf(order.status) ? "current" : ""} aria-current={step === order.status ? "step" : undefined}>{labels[step]}</span>)}
                 </div>}
                 {(canAdvance || canComplete) && <div className="admin-order-next"><div><strong>Próxima etapa</strong><span>{labels[order.status]} → {canComplete ? "Concluído" : labels[nextStatus!]}</span></div>{canComplete ? <button type="button" className="mini-button" disabled={busy} onClick={() => confirmManualHandoff(order)}>Concluir manualmente <ArrowRight size={16} /></button> : <button type="button" className="mini-button" disabled={busy} onClick={() => orderAction(order.id, { action: "status", status: nextStatus })}>{busy ? "Salvando..." : nextLabel[nextStatus!]} <ArrowRight size={16} /></button>}</div>}
+                {editing?.id === order.id && <form className="admin-order-edit" onSubmit={saveEdit}>
+                  <label>Nome<input value={editing.name} maxLength={100} required onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
+                  <label>WhatsApp<input value={editing.phone} inputMode="tel" required onChange={event => setEditing({ ...editing, phone: event.target.value })} /></label>
+                  <fieldset><legend>Como recebe</legend>
+                    <label><input type="radio" name={`method-${order.id}`} checked={editing.method === "pickup"} disabled={order.status === "out_for_delivery"} onChange={() => setEditing({ ...editing, method: "pickup" })} /> Retirada</label>
+                    <label><input type="radio" name={`method-${order.id}`} checked={editing.method === "delivery"} onChange={() => setEditing({ ...editing, method: "delivery" })} /> Delivery</label>
+                  </fieldset>
+                  {editing.method === "delivery" && <>
+                    <label>Bairro<select value={editing.neighborhood} required onChange={event => setEditing({ ...editing, neighborhood: event.target.value })}><option value="">Escolha o bairro</option>{deliveryAreas.map(area => <option key={area.name} value={area.name}>{area.name}</option>)}</select></label>
+                    <label>Endereço completo<input value={editing.address} maxLength={220} minLength={8} required placeholder="Rua, número, complemento, referência" onChange={event => setEditing({ ...editing, address: event.target.value })} /></label>
+                    {order.method !== "delivery" && editing.neighborhood && typeof deliveryFeeFor(editing.neighborhood, order.subtotal) === "number" && Number(deliveryFeeFor(editing.neighborhood, order.subtotal)) > 0 && <small>O total do pedido não muda. O frete de {money(Number(deliveryFeeFor(editing.neighborhood, order.subtotal)))} para {editing.neighborhood}, se for cobrar, combine com o cliente à parte.</small>}
+                  </>}
+                  <label>Observação<input value={editing.notes} maxLength={300} onChange={event => setEditing({ ...editing, notes: event.target.value })} /></label>
+                  <div><button type="submit" className="mini-button" disabled={busy}>{busy ? "Salvando..." : "Salvar alterações"}</button><button type="button" className="mini-button secondary" onClick={() => setEditing(null)}>Cancelar</button></div>
+                </form>}
                 <div className="admin-order-actions">
+                  {!["completed", "refunded"].includes(order.status) && editing?.id !== order.id && <button type="button" className="mini-button secondary" onClick={() => startEdit(order)}>Editar pedido</button>}
                   {order.status === "awaiting_quote" && <><input aria-label="Taxa de entrega em reais" type="number" min="0" max="100" step=".01" placeholder="Taxa em R$" value={feeInputs[order.id] ?? ""} onChange={event => setFeeInputs(current => ({ ...current, [order.id]: event.target.value }))} /><button className="mini-button" onClick={() => orderAction(order.id, { action: "quote", fee: Math.round(Number(feeInputs[order.id]) * 100) })}>Definir taxa</button></>}
                   {data.demo && order.total !== null && !order.paid_at && <button className="mini-button" onClick={() => orderAction(order.id, { action: "demo_paid" })}>Simular pagamento</button>}
                   {!data.demo && order.total !== null && !order.paid_at && ["ready_for_payment", "awaiting_payment", "expired"].includes(order.status) && <button type="button" className="mini-button" disabled={busy} onClick={() => confirmManualPayment(order)}>{busy ? "Salvando..." : "Confirmar pagamento manual"}</button>}
