@@ -22,6 +22,8 @@ export const neighborhoodPoints: Readonly<Record<string, RoutePoint>> = {
   "Miramar": { lat: -7.121574, lng: -34.835624 },
   "Brisamar": { lat: -7.114777, lng: -34.83933 },
   "Altiplano": { lat: -7.135093, lng: -34.828689 },
+  // Treze de Maio: ponto aproximado, só para agrupar a rota.
+  "Treze de Maio": { lat: -7.1105, lng: -34.864 },
   "Bancários": { lat: -7.14616, lng: -34.836107 },
   "Portal do Sol": { lat: -7.152119, lng: -34.812735 },
   "Intermares": { lat: -7.042564, lng: -34.840547 },

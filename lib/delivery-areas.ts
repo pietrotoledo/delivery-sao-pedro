@@ -1,4 +1,4 @@
-// "combinar": a taxa é acertada com o motoboy pelo WhatsApp e não entra no Pix.
+// "combinar": a taxa é acertada pelo WhatsApp e não entra no Pix (nenhum bairro usa hoje; pedidos antigos ainda podem ter).
 export type DeliveryFee = number | "combinar";
 
 export const deliveryAreas: readonly { name: string; fee: DeliveryFee; city?: string }[] = [
@@ -15,9 +15,10 @@ export const deliveryAreas: readonly { name: string; fee: DeliveryFee; city?: st
   { name: "Miramar", fee: 500 },
   { name: "Brisamar", fee: 500 },
   { name: "Altiplano", fee: 500 },
-  { name: "Bancários", fee: "combinar" },
-  { name: "Portal do Sol", fee: "combinar" },
-  { name: "Intermares", fee: "combinar", city: "Cabedelo" },
+  { name: "Treze de Maio", fee: 500 },
+  { name: "Bancários", fee: 1000 },
+  { name: "Portal do Sol", fee: 1000 },
+  { name: "Intermares", fee: 1000, city: "Cabedelo" },
 ];
 
 // Pedidos com subtotal acima de R$ 60,00 têm frete grátis em qualquer bairro atendido.

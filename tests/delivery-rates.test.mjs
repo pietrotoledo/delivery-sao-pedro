@@ -299,7 +299,7 @@ test("Brisamar aceita endereço estruturado e soma R$ 5 ao total do Pix", async 
 
 test("Novas regras: frete grátis nos bairros da orla e R$ 5 nos demais, grátis acima de R$ 60", () => {
   for (const name of ["Manaíra", "Bessa", "Aeroclube", "Tambaú", "Jardim Oceania"]) assert.equal(deliveryFeeFor(name, 1000), 0);
-  for (const name of ["Bairro dos Estados", "Cabo Branco", "Pedro Gondim", "João Agripino", "Tambauzinho", "Miramar", "Brisamar", "Altiplano"]) {
+  for (const name of ["Bairro dos Estados", "Cabo Branco", "Pedro Gondim", "João Agripino", "Tambauzinho", "Miramar", "Brisamar", "Altiplano", "Treze de Maio"]) {
     assert.equal(deliveryFeeFor(name, 6000), 500);
     assert.equal(deliveryFeeFor(name, 6001), 0);
   }
@@ -316,9 +316,9 @@ test("Pedido acima de R$ 60 em bairro com taxa sai com frete grátis e recusa ta
   assert.equal((await stale.post(request({ ...body, requestKey: webcrypto.randomUUID(), expectedDeliveryFee: 500 }))).status, 409);
 });
 
-test("Bancários, Portal do Sol e Intermares: taxa a combinar no WhatsApp, fora do Pix, e grátis acima de R$ 60", async () => {
+test("Bancários, Portal do Sol e Intermares: taxa fixa de R$ 10 no Pix e grátis acima de R$ 60", async () => {
   for (const name of ["Bancários", "Portal do Sol", "Intermares"]) {
-    assert.equal(deliveryFeeFor(name, 6000), "combinar");
+    assert.equal(deliveryFeeFor(name, 6000), 1000);
     assert.equal(deliveryFeeFor(name, 6001), 0);
   }
   const intermares = { ...addressContext.exports.emptyDeliveryAddress, street: "Rua Teste", number: "159", neighborhood: "Intermares", city: "Cabedelo" };
@@ -326,9 +326,9 @@ test("Bancários, Portal do Sol e Intermares: taxa a combinar no WhatsApp, fora 
   assert.ok(addressContext.exports.deliveryAddressError({ ...intermares, city: "João Pessoa" }));
   assert.ok(addressContext.exports.deliveryAddressError({ ...intermares, neighborhood: "Bessa" }));
   const api = orderApi();
-  assert.equal((await api.post(request({ ...payload("Intermares", null), deliveryAddress: intermares }))).status, 201);
-  assert.equal(api.inserted()[15], null);
-  assert.equal(api.inserted()[16], 1000);
+  assert.equal((await api.post(request({ ...payload("Intermares", 1000), deliveryAddress: intermares }))).status, 201);
+  assert.equal(api.inserted()[15], 1000);
+  assert.equal(api.inserted()[16], 2000);
   const stale = orderApi();
   assert.equal((await stale.post(request({ ...payload("Portal do Sol", 0) }))).status, 409);
   const free = orderApi();

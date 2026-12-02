@@ -18,7 +18,7 @@ export function formatCep(value: string) {
 }
 
 export function servedNeighborhood(value: string): string {
-  const aliases: Record<string, string> = { estados: "Bairro dos Estados", "altiplano cabo branco": "Altiplano", "jardim intermares": "Intermares" };
+  const aliases: Record<string, string> = { estados: "Bairro dos Estados", "altiplano cabo branco": "Altiplano", "jardim intermares": "Intermares", "13 de maio": "Treze de Maio" };
   const name = aliases[normalize(value)] ?? value;
   return deliveryAreas.find(area => normalize(area.name) === normalize(name))?.name ?? "";
 }
