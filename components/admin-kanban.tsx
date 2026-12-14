@@ -25,7 +25,7 @@ const columns: Column[] = [
 ];
 const flow = ["paid", "preparing", "ready", "out_for_delivery", "completed"];
 
-const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+import { priceLabel } from "@/lib/demo-mode";
 const time = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 export function columnOf(order: KanbanOrder) {
@@ -52,13 +52,16 @@ export function moveProblem(order: KanbanOrder, target: string) {
   return "";
 }
 
-export default function AdminKanban({ orders, busyId, onMove, itemsLabel, whatsappHref }: {
+export default function AdminKanban({ orders, busyId, onMove, itemsLabel, whatsappHref, hidePrices = false, help }: {
   orders: KanbanOrder[];
   busyId: string | null;
   onMove: (order: KanbanOrder, status: string) => void;
   itemsLabel: (order: KanbanOrder) => string;
   whatsappHref: (phone: string) => string | null;
+  hidePrices?: boolean;
+  help?: string;
 }) {
+  const money = (cents: number) => priceLabel(cents, hidePrices);
   const [dragging, setDragging] = useState<KanbanOrder | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -132,7 +135,7 @@ export default function AdminKanban({ orders, busyId, onMove, itemsLabel, whatsa
   }
 
   return <div className="kanban-wrap">
-    <p className="kanban-help">Arraste o cartão para outra etapa. No celular, use as setas do cartão. O cliente recebe o aviso de cada etapa como antes.</p>
+    <p className="kanban-help">{help ?? "Arraste o cartão para outra etapa. No celular, use as setas do cartão. O cliente recebe o aviso de cada etapa como antes."}</p>
     <nav className="kanban-nav" aria-label="Ir para a etapa">
       <button type="button" className="kanban-page" onClick={() => page(-1)} disabled={edges.start} aria-label="Ver etapas anteriores"><ChevronLeft size={18} /></button>
       <div className="kanban-chips">

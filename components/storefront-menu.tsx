@@ -7,7 +7,7 @@ import { availableComboDrinks, type ComboDrinkOption } from "@/lib/menu-options"
 import { externalPhoto } from "@/lib/product-images";
 import { menuBurgerCount, type MenuCart, type MenuProduct } from "@/lib/menu-cart";
 
-const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", {style: "currency", currency: "BRL"});
+import { priceLabel } from "@/lib/demo-mode";
 
 function DrinkChoice({id, options, disabled, action, label = "Escolha a bebida incluída", onConfirm}: {id: string; options: ComboDrinkOption[]; disabled: boolean; action: string; label?: string; onConfirm: (drink: string) => void}) {
   const [drink, setDrink] = useState("");
@@ -32,12 +32,13 @@ function DrinkChoice({id, options, disabled, action, label = "Escolha a bebida i
   </form>;
 }
 
-export default function StorefrontMenu({products, cart, paused, onChange, onAddCombo, onUpgrade}: {
-  products: MenuProduct[]; cart: MenuCart; paused: boolean;
+export default function StorefrontMenu({products, cart, paused, hidePrices = false, onChange, onAddCombo, onUpgrade}: {
+  products: MenuProduct[]; cart: MenuCart; paused: boolean; hidePrices?: boolean;
   onChange: (id: string, delta: number) => void;
   onAddCombo: (id: string, drink: string) => void;
   onUpgrade: (burgerId: string, comboId: string, drink: string) => void;
 }) {
+  const money = (cents: number) => priceLabel(cents, hidePrices);
   const [comboOpen, setComboOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -69,7 +70,7 @@ export default function StorefrontMenu({products, cart, paused, onChange, onAddC
           <div className="menu-featured-heading"><h3>{combo.name}</h3><strong>{money(combo.price)}</strong></div>
           <p>O nosso hambúrguer artesanal com os acompanhamentos que completam o pedido.</p>
           <ul className="menu-combo-includes"><li><Check size={17} aria-hidden="true" />Hambúrguer com carne de 140 g</li><li><Check size={17} aria-hidden="true" />Batata frita</li><li><Check size={17} aria-hidden="true" />Bebida à sua escolha</li></ul>
-          {savings > 0 && <p className="menu-combo-saving">Economize {money(savings)} em relação aos itens separados.</p>}
+          {savings > 0 && !hidePrices && <p className="menu-combo-saving">Economize {money(savings)} em relação aos itens separados.</p>}
           {combo.stock === 0 ? <p className="menu-item-unavailable">Combo esgotado</p> : comboOpen ? <DrinkChoice id="menu-combo-drink" label={comboQuantity > 0 ? "Escolha a bebida do novo combo" : undefined} options={drinks} disabled={paused || !comboHasRoom || burgerCount >= 20} action="Adicionar combo" onConfirm={drink => { onAddCombo(combo.id, drink); setComboOpen(false); setFeedback(`Combo com ${drinks.find(option => option.value === drink)?.label ?? drink} adicionado ao pedido.`); }} /> : comboQuantity === 0 ? <button className="menu-primary-action" type="button" disabled={paused || !comboHasRoom || burgerCount >= 20} onClick={() => setComboOpen(true)}>Escolher meu combo<ArrowRight size={18} aria-hidden="true" /></button> : null}
           {comboOpen && combo.stock !== 0 && <button className="menu-combo-cancel" type="button" onClick={() => setComboOpen(false)}>Cancelar</button>}
           {combo.stock !== 0 && !drinks.length && !comboOpen && <p className="menu-item-unavailable">As bebidas do combo estão indisponíveis no momento.</p>}
@@ -85,7 +86,7 @@ export default function StorefrontMenu({products, cart, paused, onChange, onAddC
         <div className="menu-solo-actions"><small>{burger.stock === 0 ? "Hambúrguer esgotado" : burgerQuantity ? "No seu pedido" : "Para quem quer só o artesanal."}</small>{burgerQuantity ? stepper(burger) : <button className="menu-secondary-action" type="button" disabled={paused || burger.stock === 0 || burgerCount >= 20} onClick={() => onChange(burger.id, 1)}>Adicionar hambúrguer<Plus size={17} aria-hidden="true" /></button>}</div>
           </div>
         </div>
-        {combo && burgerQuantity > 0 && comboHasRoom && upgradePrice >= 0 && <div className="menu-upgrade-offer"><p><strong>Complete seu pedido por mais {money(upgradePrice)}.</strong><span>Troque 1 hambúrguer pelo combo com batata e bebida.</span></p>{upgradeOpen ? <DrinkChoice id="menu-upgrade-drink" options={drinks} disabled={paused} action="Trocar 1 hambúrguer pelo combo" onConfirm={drink => { onUpgrade(burger.id, combo.id, drink); setUpgradeOpen(false); setFeedback(`Hambúrguer substituído por um combo com ${drink}.`); }} /> : <button className="menu-upgrade-action" type="button" disabled={paused} onClick={() => setUpgradeOpen(true)}>Trocar pelo combo<ArrowRight size={17} aria-hidden="true" /></button>}</div>}
+        {combo && burgerQuantity > 0 && comboHasRoom && upgradePrice >= 0 && <div className="menu-upgrade-offer"><p><strong>{hidePrices ? "Complete seu pedido com batata e bebida." : `Complete seu pedido por mais ${money(upgradePrice)}.`}</strong><span>Troque 1 hambúrguer pelo combo com batata e bebida.</span></p>{upgradeOpen ? <DrinkChoice id="menu-upgrade-drink" options={drinks} disabled={paused} action="Trocar 1 hambúrguer pelo combo" onConfirm={drink => { onUpgrade(burger.id, combo.id, drink); setUpgradeOpen(false); setFeedback(`Hambúrguer substituído por um combo com ${drink}.`); }} /> : <button className="menu-upgrade-action" type="button" disabled={paused} onClick={() => setUpgradeOpen(true)}>Trocar pelo combo<ArrowRight size={17} aria-hidden="true" /></button>}</div>}
       </article>}
     </section>
     {extras.length > 0 && <section className="menu-extras" id="acompanhamentos" aria-labelledby="menu-extras-title"><div className="menu-extras-heading"><h3 id="menu-extras-title">Quer acrescentar algo?</h3><p>Batata, bebidas e docinhos para acompanhar seu hambúrguer ou combo.</p></div><div className="menu-extras-grid">{extras.map((product, index) => <article className="menu-extra-card" key={product.id} id={product.category === "drink" && !extras.slice(0, index).some(item => item.category === "drink") ? "bebidas" : undefined}>

@@ -1,0 +1,68 @@
+/* Modo demonstração: faixa de "obra", recado do Pablo, Pix de mentirinha e painel de exemplo. */
+.demo-banner{position:relative;z-index:30;background:var(--navy);color:#fff}
+.demo-tape{overflow:hidden;background:repeating-linear-gradient(-45deg,var(--yellow) 0 22px,#1b1b1b 22px 44px);padding:7px 0;border-bottom:3px solid #1b1b1b}
+.demo-tape-track{display:flex;width:max-content;animation:demo-tape 38s linear infinite}
+.demo-tape-track span{display:block;white-space:pre;padding-right:0;font-family:"Barlow Condensed",Impact,sans-serif;font-weight:900;font-size:15px;letter-spacing:.12em;color:#1b1b1b;background:var(--yellow);padding:4px 0;box-shadow:0 0 0 2px #1b1b1b}
+@keyframes demo-tape{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.demo-tape-track{animation:none}}
+.demo-card{max-width:1240px;margin:0 auto;padding:18px 28px 20px;display:flex;align-items:center;gap:20px}
+.demo-pablo{width:84px;height:auto;flex:none;transform:rotate(-6deg);filter:drop-shadow(0 8px 14px rgba(0,0,0,.35))}
+.demo-copy{min-width:0}
+.demo-kicker{display:inline-flex;align-items:center;gap:7px;margin:0 0 6px;background:var(--yellow);color:var(--navy);font-size:12px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;padding:5px 11px;border-radius:100px;transform:rotate(-1.5deg)}
+.demo-copy h2{font-family:"Barlow Condensed",Impact,sans-serif;font-size:clamp(28px,3.4vw,40px);text-transform:uppercase;line-height:1;margin:4px 0 8px;letter-spacing:-.01em}
+.demo-copy p{margin:0;color:#d7e1fb;font-size:15px;line-height:1.6;max-width:860px}
+.demo-copy strong{color:#fff}
+.demo-copy .demo-kicker{color:var(--navy)}
+.demo-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
+.demo-links a{border:1.5px solid rgba(255,255,255,.35);border-radius:100px;padding:8px 15px;font-size:13px;font-weight:800;color:#fff;transition:background .15s,color .15s}
+.demo-links a:hover{background:rgba(255,255,255,.12)}
+.demo-links a.active{background:var(--yellow);border-color:var(--yellow);color:var(--navy)}
+@media (max-width:700px){.demo-card{padding:14px 18px 16px;align-items:flex-start}.demo-pablo{width:58px}.demo-copy p{font-size:14px}}
+
+/* Botão do checkout que preenche um cliente de exemplo. */
+.demo-fill{margin:4px 0 16px;border:1.5px dashed var(--blue);background:#f2f6ff;color:var(--blue);font-weight:800;font-size:13px;padding:10px 14px;border-radius:10px}
+.demo-fill:hover{background:#e6eeff}
+
+/* Tela final do checkout de demonstração. */
+.demo-receipt{padding:36px 0 80px}
+.demo-receipt-head{display:flex;align-items:center;gap:22px;margin-bottom:26px}
+.demo-receipt-head img{width:110px;height:auto;flex:none}
+.demo-receipt-head h1{font-family:"Barlow Condensed",Impact,sans-serif;font-size:clamp(38px,5vw,60px);text-transform:uppercase;line-height:.95;margin:6px 0 10px;color:#fff}
+.demo-receipt-head p{color:#d7e1fb;line-height:1.6;margin:0;max-width:640px}
+.demo-receipt-head .section-kicker{color:var(--yellow)}
+.demo-receipt-grid{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:22px;align-items:start}
+.demo-pix,.demo-receipt-summary{background:#fff;border:1px solid #e2e9f5;border-radius:18px;padding:24px;box-shadow:0 14px 40px rgba(13,46,110,.08)}
+.demo-pix{text-align:center}
+.demo-pix-code{position:relative;width:220px;margin:0 auto 14px}
+.demo-pix-code .qr-code{width:100%;height:auto;opacity:.35;filter:blur(.6px)}
+.demo-pix-stamp{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-14deg);border:4px solid #c8102e;color:#c8102e;background:rgba(255,255,255,.88);font-family:"Barlow Condensed",Impact,sans-serif;font-weight:900;font-size:26px;letter-spacing:.06em;text-transform:uppercase;padding:4px 12px;border-radius:8px}
+.demo-pix p{margin:0;font-size:18px;color:var(--navy)}
+.demo-pix small{display:block;color:var(--muted);margin-top:6px}
+.demo-receipt-summary h2{font-family:"Barlow Condensed",Impact,sans-serif;text-transform:uppercase;font-size:30px;margin:0 0 12px;color:var(--navy)}
+.demo-receipt-summary ul{margin:0 0 10px;padding:0;list-style:none;display:grid;gap:6px;font-size:15px}
+.demo-receipt-summary>p{color:var(--muted);font-size:14px;margin:0 0 18px}
+.demo-steps{list-style:none;margin:0;padding:0;display:grid;gap:12px;border-top:1px solid #e8edf5;padding-top:16px}
+.demo-steps li{display:flex;gap:12px;align-items:flex-start;color:var(--muted);font-size:14px;line-height:1.5}
+.demo-steps svg{flex:none;color:var(--blue);background:#eaf1ff;border-radius:50%;padding:6px;width:32px;height:32px}
+.demo-steps strong{display:block;color:var(--navy)}
+.demo-receipt-actions{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:26px}
+.demo-restart{border:0;background:transparent;color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:6px}
+@media (max-width:760px){.demo-receipt-grid{grid-template-columns:1fr}.demo-receipt-head{align-items:flex-start}.demo-receipt-head img{width:72px}}
+
+/* Painel de demonstração. */
+.demo-admin .admin-main{padding-top:0}
+.demo-admin .admin-main>.demo-banner{margin:0 -42px 30px}
+.demo-admin .demo-card{padding-left:42px;padding-right:42px;max-width:none}
+.demo-side-disabled{display:flex;align-items:center;gap:8px;padding:13px 14px;border-radius:9px;font-size:14px;font-weight:800;color:#8fa4d6;background:rgba(255,255,255,.05);cursor:not-allowed}
+.demo-admin .side-nav a{display:flex;align-items:center;gap:8px}
+.demo-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 18px}
+.demo-stat{background:#fff;border:1px solid #e2e9f5;border-radius:15px;padding:18px 20px}
+.demo-stat span{display:block;color:#617394;font-size:13px;font-weight:800}
+.demo-stat strong{display:flex;align-items:center;gap:8px;font-family:"Barlow Condensed",Impact,sans-serif;font-size:42px;color:var(--navy);line-height:1.1;margin:4px 0}
+.demo-stat small{color:#8997b0;font-size:12px}
+.demo-stat.is-hidden strong{color:#9aa8c2;letter-spacing:.04em}
+.demo-admin-tip,.demo-admin-more{display:flex;gap:12px;align-items:flex-start;background:#fff8dc;border-left:5px solid var(--yellow);border-radius:6px 12px 12px 6px;padding:14px 16px;margin:0 0 18px;font-size:14px;line-height:1.55;color:#4a3d00}
+.demo-admin-tip p,.demo-admin-more p{margin:0}
+.demo-admin-more{background:#eef3fd;border-color:var(--blue);color:#33476f;margin-top:22px}
+@media (max-width:1000px){.demo-stats{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:900px){.demo-admin .admin-main>.demo-banner{margin:0 -18px 24px}.demo-admin .demo-card{padding-left:18px;padding-right:18px}}

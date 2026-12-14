@@ -8,6 +8,7 @@ import "./admin-bi.css";
 import "./admin-panel.css";
 import "./admin-broadcasts.css";
 import "./admin-notes.css";
+import "./demo.css";
 import LegalLinks from "@/components/legal-links";
 import PrivacyNotice from "@/components/privacy-notice";
 
